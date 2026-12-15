@@ -1,0 +1,308 @@
+# Build a skinned basketball player from the CC0 MakeHuman base mesh + targets + the CMU-MB rig of MPFB2.
+import json, base64, io, math, sys, numpy as np
+from PIL import Image, ImageDraw, ImageFilter
+HF=float(sys.argv[1]) if len(sys.argv)>1 else .3
+H='/tmp/claude-0/s/133810009277/scratchpad/'
+MH=H+'mh/'; MP=H+'mpfb2/src/mpfb/data/'; MR=H+'mhrepo/makehuman/data/'
+rng=np.random.default_rng(7)
+
+# ---------- base mesh ----------
+vs=[];vts=[];faces=[];fgroup=[];g=None
+for l in open(MH+'3dobjs/base.obj'):
+    if l.startswith('v '):vs.append([float(x) for x in l.split()[1:4]])
+    elif l.startswith('vt '):vts.append([float(x) for x in l.split()[1:3]])
+    elif l.startswith('g '):g=l.split()[1].strip()
+    elif l.startswith('f '):
+        fv=[];ft=[]
+        for t in l.split()[1:]:
+            a=t.split('/');fv.append(int(a[0])-1);ft.append(int(a[1])-1 if len(a)>1 and a[1] else -1)
+        faces.append((fv,ft));fgroup.append(g)
+V=np.array(vs);VT=np.array(vts)
+print('verts',len(V),'faces',len(faces),'groups',sorted(set(fgroup))[:8])
+
+def target(path,w):
+    if w==0:return
+    for l in open(path):
+        if l[0]=='#' or not l.strip():continue
+        a=l.split();V[int(a[0])]+=w*np.array([float(a[1]),float(a[2]),float(a[3])])
+T=MH+'targets/macrodetails/'
+mus={'averagemuscle':.45,'maxmuscle':.55};wt={'averageweight':.85,'minweight':.15}
+for m,a in mus.items():
+    for w,b in wt.items():
+        target(T+f'universal-male-young-{m}-{w}.target',a*b)
+        target(T+f'height/male-young-{m}-{w}-maxheight.target',a*b*HF)
+        target(T+f'proportions/male-young-{m}-{w}-idealproportions.target',a*b*1.0)
+for r,w in {'african':.55,'caucasian':.25,'asian':.2}.items():target(T+f'{r}-male-young.target',w)
+V*=.1  # decimeters -> meters
+VG=json.load(open(MP+'mesh_metadata/basemesh_vertex_groups.json'))
+def grp(n):
+    out=[]
+    for a,b in VG[n]:out+=range(a,b+1)
+    return out
+def cube(n):return V[grp(n)].mean(0)
+ground=cube('joint-ground')[1]
+V[:,1]-=ground
+print('height %.3f m'%V[:13380,1].max())
+
+# ---------- rig ----------
+rig=json.load(open(MP+'rigs/standard/rig.cmu_mb.json'))
+def jpos(s):
+    if s['strategy']=='CUBE':return cube(s['cube_name'])
+    if s['strategy']=='MEAN':return V[s['vertex_indices']].mean(0)
+    if s['strategy']=='VERTEX':return V[s['vertex_index']]
+    raise Exception(s)
+order=[];
+def visit(n):
+    order.append(n)
+    for k,b in rig.items():
+        if b['parent']==n:visit(k)
+visit('Hips')
+BI={n:i for i,n in enumerate(order)}
+bones=[{'n':n,'p':BI.get(rig[n]['parent'],-1),'h':jpos(rig[n]['head']).round(5).tolist(),'t':jpos(rig[n]['tail']).round(5).tolist()} for n in order]
+W=json.load(open(MP+'rigs/standard/weights.cmu_mb.json'))['weights']
+vw=[dict() for _ in range(len(V))]
+for b,lst in W.items():
+    for v,w in lst:vw[v][BI[b]]=vw[v].get(BI[b],0)+w
+def top4(v):
+    it=sorted(vw[v].items(),key=lambda x:-x[1])[:4];s=sum(w for _,w in it) or 1
+    it=[(b,w/s) for b,w in it]+[(0,0)]*(4-len(it));return it
+def bw(v,names):return sum(vw[v].get(BI[n],0) for n in names)
+
+# ---------- sub-mesh helper ----------
+def build(face_ids,offset=None,uvmode='obj',subdiv=0):
+    """unique (v,vt) verts, triangulated; normals from welded positions; optional midpoint subdivision"""
+    P=V.copy();N=np.zeros_like(V)
+    for fi in face_ids:
+        fv,_=faces[fi]
+        for i in range(1,len(fv)-1):
+            a,b,c=P[fv[0]],P[fv[i]],P[fv[i+1]];n=np.cross(b-a,c-a);N[fv[0]]+=n;N[fv[i]]+=n;N[fv[i+1]]+=n
+    N/=np.linalg.norm(N,axis=1,keepdims=True)+1e-12
+    # virtual vertices: frozenset of ((v,t),w)
+    polys=[[(((v,t),1.0),) for v,t in zip(*faces[fi])] for fi in face_ids]
+    def mix(*vs):
+        d={}
+        for vv in vs:
+            for k,w in vv:d[k]=d.get(k,0)+w/len(vs)
+        return tuple(sorted(d.items()))
+    for _ in range(subdiv):
+        out=[]
+        for q in polys:
+            n=len(q);c=mix(*q);mids=[mix(q[i],q[(i+1)%n]) for i in range(n)]
+            for i in range(n):out.append([q[i],mids[i],c,mids[i-1]])
+        polys=out
+    key={};vl=[];tris=[]
+    for q in polys:
+        ids=[]
+        for vv in q:
+            if vv not in key:key[vv]=len(vl);vl.append(vv)
+            ids.append(key[vv])
+        for i in range(1,len(ids)-1):tris.append((ids[0],ids[i],ids[i+1]))
+    pos=np.array([sum(w*P[v] for (v,t),w in vv) for vv in vl]);nrm=np.array([sum(w*N[v] for (v,t),w in vv) for vv in vl]);nrm/=np.linalg.norm(nrm,axis=1,keepdims=True)+1e-12
+    uv=np.array([sum(w*(VT[t] if t>=0 else np.zeros(2)) for (v,t),w in vv) for vv in vl])
+    src=np.array([max(vv,key=lambda x:x[1])[0][0] for vv in vl]);wts=[[(v,w) for (v,t),w in vv] for vv in vl]
+    if offset is not None:pos=pos+nrm*offset(src,pos)[:,None]
+    return {'src':src,'pos':pos,'nrm':nrm,'uv':uv,'tri':np.array(tris),'wts':wts}
+def pack(m,color=None):
+    sk=np.zeros((len(m['src']),4),np.uint8);sw=np.zeros((len(m['src']),4),np.uint8)
+    for i,v in enumerate(m['src']):
+        if 'wts' in m and len(m['wts'][i])>1:
+            d={}
+            for vv,ww in m['wts'][i]:
+                for b_,x in vw[vv].items():d[b_]=d.get(b_,0)+x*ww
+            it=sorted(d.items(),key=lambda x:-x[1])[:4];ss=sum(x for _,x in it) or 1;t=[(b_,x/ss) for b_,x in it]+[(0,0)]*(4-len(it))
+        else:t=top4(int(v))
+        t=t;w=np.array([x[1] for x in t]);q=np.round(w*255).astype(int);q[0]+=255-q.sum()
+        sk[i]=[x[0] for x in t];sw[i]=q
+    b64=lambda a:base64.b64encode(a.tobytes()).decode()
+    out={'pos':b64(m['pos'].astype(np.float32)),'nrm':b64(np.clip(np.round(m['nrm']*127),-127,127).astype(np.int8)),
+         'uv':b64(np.clip(np.round(m['uv']*65535),0,65535).astype(np.uint16)),'idx':b64(m['tri'].astype(np.uint16).ravel()),'sk':b64(sk),'sw':b64(sw),'n':len(m['src'])}
+    if color is not None:out['col']=b64(color.astype(np.uint8));out['cn']=int(color.shape[1])
+    return out
+
+body_f=[i for i,g in enumerate(fgroup) if g=='body']
+tights_f=[i for i,g in enumerate(fgroup) if g=='helper-tights']
+hair_f=[i for i,g in enumerate(fgroup) if g=='helper-hair']
+J={k:cube(k) for k in ['joint-pelvis','joint-l-knee','joint-r-knee','joint-l-ankle','joint-r-ankle','joint-neck','joint-l-shoulder','joint-r-shoulder','joint-l-eye','joint-r-eye','joint-head','joint-l-upper-leg','joint-spine-1','joint-l-clavicle','joint-r-clavicle']}
+for k,v in J.items():print(k,v.round(3))
+kneeY=(J['joint-l-knee'][1]+J['joint-r-knee'][1])/2;ankY=(J['joint-l-ankle'][1]+J['joint-r-ankle'][1])/2;pelY=J['joint-pelvis'][1];neckY=J['joint-neck'][1]
+shX=abs(J['joint-l-shoulder'][0])
+ARM=['LeftArm','LeftForeArm','LeftHand','LeftFingerBase','LeftHandFinger1','LThumb','RightArm','RightForeArm','RightHand','RightFingerBase','RightHandFinger1','RThumb']
+TORSO=['LowerBack','Spine','Spine1','Neck','LeftShoulder','RightShoulder','Hips']
+def fy(fi):return V[faces[fi][0]][:,1].mean()
+def fx(fi):return np.abs(V[faces[fi][0]][:,0]).mean()
+def farm(fi):return np.mean([bw(v,ARM) for v in faces[fi][0]])
+# jersey (tank top): torso of the tights helper, arm holes cut by arm weight and distance from the body axis
+chestY=J['joint-spine-1'][1]
+jersey_f=[f for f in tights_f if fy(f)>pelY-.05 and fy(f)<neckY+.02 and farm(f)<.35]
+shY=J['joint-l-shoulder'][1]
+def jersey_keep(p):
+    x,y,z=abs(p[0]),p[1],p[2]
+    t=np.clip((shY+.03-y)/.2,0,1);xa=shX*(.5+.62*t**2)
+    d_arm=(xa-x) if y>shY-.19 else 1
+    front=np.clip((z-.0)/.08,0,1)
+    yc=neckY-.035-.075*front*np.exp(-(x/.075)**2)-.02*(x/.09)**2*0
+    d_neck=(yc-y)+ .6*max(0,x-.085)
+    return np.clip(.5+60*min(d_arm,d_neck),0,1)
+# shorts: hips down to above the knee
+hemY=kneeY+.07
+shorts_f=[f for f in tights_f if fy(f)<pelY+.075 and fy(f)>hemY and farm(f)<.05]
+print('jersey faces',len(jersey_f),'shorts faces',len(shorts_f),'hair',len(hair_f))
+jer=build(jersey_f,subdiv=1,offset=lambda s,p:.009+.02*np.clip((chestY-p[:,1])/(chestY-pelY),0,1))
+jer_a=np.array([jersey_keep(sum(w*V[v] for v,w in ww)) for ww in jer['wts']])
+keep_t=[t for t in jer['tri'] if jer_a[t].max()>=.5];used=sorted({int(v) for t in keep_t for v in t});remap={v:i for i,v in enumerate(used)}
+jer={'src':jer['src'][used],'pos':jer['pos'][used],'nrm':jer['nrm'][used],'uv':jer['uv'][used],'wts':[jer['wts'][i] for i in used],'tri':np.array([[remap[int(v)] for v in t] for t in keep_t])};jer_a=jer_a[used]
+sho=build(shorts_f,lambda s,p:.014+.03*np.clip((pelY-.03-p[:,1])/(pelY-hemY),0,1)**1.2)
+# keep the jersey hem over the shorts: tuck nothing, just let it hang; shorts waistband sits above
+# short hair: a thin shell over the scalp of the body mesh (the helper hair is long hair)
+eY=J['joint-l-eye'][1];eZ=J['joint-l-eye'][2];hc=J['joint-head']
+def scalp(fi):
+    P=V[faces[fi][0]];c=P.mean(0)
+    if c[1]<eY-.075:return False
+    if abs(c[0])>.068 and c[1]<eY+.035 and c[2]>eZ-.115:return False   # ears and sideburn line
+    front=c[2]>eZ-.045
+    if front:return c[1]>eY+.052-.012*(abs(c[0])/.06)**2
+    return c[1]>eY-.005 or c[2]<eZ-.1
+hair_f=[f for f in body_f if V[faces[f][0]][:,1].min()>1.5 and scalp(f)]
+hair=build(hair_f,lambda s,p:np.full(len(p),.0035))
+# shoes: the foot below the ankle, inflated, with a flat sole
+foot_f=[f for f in body_f if V[faces[f][0]][:,1].max()<ankY+.045]
+SOLE=.022
+def shoe_off(s,p):return np.full(len(p),.011)
+# shoes: a closed hull sized from each foot (slices heel->toe), weighted from the nearest foot vertex
+def make_shoe(side):
+    fvs=np.array(sorted({v for f in foot_f for v in faces[f][0] if np.sign(V[v][0])==side}))
+    P=V[fvs];z0,z1=P[:,2].min()-.012,P[:,2].max()+.016;NS,NR=26,28
+    rings=[];
+    for i in range(NS):
+        t=i/(NS-1);z=z0+(z1-z0)*t
+        sel=P[np.abs(P[:,2]-z)<.02]
+        if len(sel)<3:sel=P[np.argsort(np.abs(P[:,2]-z))[:8]]
+        xm=(sel[:,0].min()+sel[:,0].max())/2;hw=(sel[:,0].max()-sel[:,0].min())/2+.012
+        top=min(sel[:,1].max()+.014,ankY+.05)
+        if t<.42:top=max(top,ankY+.05-.02*t)   # collar around the ankle
+        # round the toe and heel
+        k=min(t/.07,(1-t)/.16,1);k=math.sqrt(max(0,1-(1-k)**2))
+        hw*=.35+.65*k;h=(top+SOLE)*(.45+.55*k)
+        ring=[]
+        for j in range(NR):
+            a=2*math.pi*j/NR;c,s_=math.cos(a),math.sin(a)
+            px=xm+hw*np.sign(c)*abs(c)**.55;py=-SOLE+h*(.5+.5*np.sign(s_)*abs(s_)**(.5 if s_<0 else .9))
+            ring.append([px,py,z])
+        rings.append(ring)
+    R=np.array(rings).reshape(-1,3)
+    tri=[]
+    for i in range(NS-1):
+        for j in range(NR):
+            a_=i*NR+j;b_=i*NR+(j+1)%NR;c_=(i+1)*NR+j;d_=(i+1)*NR+(j+1)%NR;tri+=[(a_,c_,b_),(b_,c_,d_)] if side>0 else [(a_,b_,c_),(b_,d_,c_)]
+    ca=len(R);cb=ca+1;R=np.vstack([R,R[:NR].mean(0),R[-NR:].mean(0)])
+    for j in range(NR):
+        a_=j;b_=(j+1)%NR;tri.append((ca,b_,a_) if side>0 else (ca,a_,b_));a_=(NS-1)*NR+j;b_=(NS-1)*NR+(j+1)%NR;tri.append((cb,a_,b_) if side>0 else (cb,b_,a_))
+    # nearest foot vertex for skin weights
+    src=np.array([fvs[np.argmin(((P-q)**2).sum(1))] for q in R])
+    tri=np.array(tri);N=np.zeros_like(R)
+    for t in tri:
+        n=np.cross(R[t[1]]-R[t[0]],R[t[2]]-R[t[0]]);N[t]+=n
+    N/=np.linalg.norm(N,axis=1,keepdims=True)+1e-12
+    if np.mean(np.sum(N*(R-R.mean(0)),1))<0:N=-N;tri=tri[:,::-1]
+    return R,N,src,tri
+parts=[make_shoe(1),make_shoe(-1)];off=0;Rs=[];Ns=[];Ss=[];Ts=[]
+for R_,N_,S_,T_ in parts:Rs.append(R_);Ns.append(N_);Ss.append(S_);Ts.append(T_+off);off+=len(R_)
+shoe={'pos':np.vstack(Rs),'nrm':np.vstack(Ns),'src':np.concatenate(Ss),'uv':np.zeros((off,2)),'tri':np.vstack(Ts)}
+pp=shoe['pos']
+yl=pp[:,1]
+col=np.where((yl<-SOLE+.014)[:,None],[[55,55,58]],np.where((yl<-SOLE+.03)[:,None],[[250,250,248]],[[236,236,232]]))
+print('shoe verts',len(pp))
+body=build(body_f)
+
+# ---------- eyes (MakeHuman low-poly eye proxy, fitted with its mhclo) ----------
+def mhclo(path):
+    L=[l.split() for l in open(path) if l.strip() and l[0]!='#'];refs=[];sc={};
+    i=0
+    while i<len(L):
+        a=L[i]
+        if a[0] in('x_scale','y_scale','z_scale'):sc[a[0][0]]=(int(a[1]),int(a[2]),float(a[3]))
+        if a[0]=='obj_file':obj=a[1]
+        if a[0]=='verts':
+            i+=1
+            while i<len(L) and L[i][0][0].isdigit() and len(L[i]) in(1,9):refs.append(L[i]);i+=1
+            continue
+        i+=1
+    return obj,refs,sc
+obj,refs,sc=mhclo(MR+'eyes/low-poly/low-poly.mhclo')
+scale=[abs(V[sc[a][0]][k]-V[sc[a][1]][k])/(sc[a][2]*.1) for k,a in enumerate('xyz')]
+ep=[];
+for r in refs:
+    if len(r)==1:ep.append(V[int(r[0])])
+    else:
+        i3=[int(x) for x in r[:3]];w3=[float(x) for x in r[3:6]];o=np.array([float(x) for x in r[6:9]])*.1*np.array(scale)
+        ep.append(sum(w*V[i] for i,w in zip(i3,w3))+o)
+ep=np.array(ep)
+ev=[];evt=[];ef=[]
+for l in open(MR+'eyes/low-poly/'+obj):
+    if l.startswith('vt '):evt.append([float(x) for x in l.split()[1:3]])
+    elif l.startswith('f '):ef.append([tuple(int(y)-1 for y in t.split('/')[:2]) for t in l.split()[1:]])
+key={};pos=[];uv=[];tri=[]
+for f in ef:
+    ids=[]
+    for v,t in f:
+        if (v,t) not in key:key[(v,t)]=len(pos);pos.append(ep[v]);uv.append(evt[t])
+        ids.append(key[(v,t)])
+    for i in range(1,len(ids)-1):tri.append((ids[0],ids[i],ids[i+1]))
+pos=np.array(pos);
+# normals: radial from each eyeball centre
+cen=np.where((pos[:,0]>0)[:,None],pos[pos[:,0]>0].mean(0),pos[pos[:,0]<=0].mean(0));nrm=pos-cen;nrm/=np.linalg.norm(nrm,axis=1,keepdims=True)
+eyes={'src':np.full(len(pos),int(grp('helper-l-eye')[0])),'pos':pos,'nrm':nrm,'uv':np.array(uv),'tri':np.array(tri)}
+# eye vertices follow the head only
+headI=BI['Head']
+def pack_rigid(m,bone):
+    o=pack(m);n=m['pos'].shape[0]
+    o['sk']=base64.b64encode(np.tile(np.array([bone,0,0,0],np.uint8),(n,1)).tobytes()).decode()
+    o['sw']=base64.b64encode(np.tile(np.array([255,0,0,0],np.uint8),(n,1)).tobytes()).decode();return o
+
+# ---------- skin texture, painted in UV space ----------
+S=1024
+def uvpoly(fi,img_draw,fill):
+    fv,ft=faces[fi];pts=[(VT[t][0]*S,(1-VT[t][1])*S) for t in ft];img_draw.polygon(pts,fill=fill)
+base=np.array([112,72,50],float)  # medium-dark brown skin
+noise=rng.normal(0,1,(S//8,S//8));noise=np.array(Image.fromarray(((noise*20)+128).clip(0,255).astype(np.uint8)).resize((S,S),Image.BICUBIC),float)/128-1
+fine=rng.normal(0,1,(S,S))*.5
+tex=np.ones((S,S,3))*base;tex*=(1+.05*noise[...,None]+.015*fine[...,None])
+def mask(n):return np.array(Image.open(MP+'textures/mpfb_'+n+'.jpg').convert('L').resize((S,S),Image.BILINEAR),float)/255
+lips=mask('lips');tex=tex*(1-lips[...,None]*.25)+lips[...,None]*np.array([75,40,36])*.25
+eyel=mask('eyelids');tex*=1-eyel[...,None]*.12
+nails=np.maximum(mask('fingernails'),mask('toenails'));tex=tex*(1-nails[...,None]*.55)+nails[...,None]*np.array([190,150,135])*.55
+# eyebrows: body faces just above each eye, on the front of the face
+br=Image.new('L',(S,S),0);bd=ImageDraw.Draw(br)
+for side in('l','r'):
+    e=J[f'joint-{side}-eye']
+    for fi in body_f:
+        c=V[faces[fi][0]].mean(0);d=c-e;sx=np.sign(e[0])
+        out=d[0]*sx
+        top=.014+.004*np.clip(out/.03,0,1)
+        if -.012<out<.03 and top<d[1]<top+.009-.004*np.clip(out/.03,0,1) and d[2]>-.012:uvpoly(fi,bd,255)
+br=np.array(br.filter(ImageFilter.GaussianBlur(1.2)),float)/255
+streak=np.array(Image.fromarray((rng.random((S,S))*255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(.6)),float)/255
+bm=br*(.55+.45*streak);tex=tex*(1-bm[...,None]*.85)+bm[...,None]*np.array([28,20,16])*.85
+# socks: lower leg band painted white over the skin
+sk=Image.new('L',(S,S),0);sd=ImageDraw.Draw(sk)
+for fi in body_f:
+    y=fy(fi)
+    if ankY-.02<y<ankY+.12:uvpoly(fi,sd,255)
+sk=np.array(sk.filter(ImageFilter.GaussianBlur(.8)),float)/255
+knit=(np.sin(np.arange(S)[None,:]*1.9)*.5+.5)*.06
+tex=tex*(1-sk[...,None])+sk[...,None]*(np.array([236,234,229])*(1-knit[...,None]))
+img=Image.fromarray(tex.clip(0,255).astype(np.uint8));
+def uri(im,q=82):
+    b=io.BytesIO();im.save(b,'JPEG',quality=q);return 'data:image/jpeg;base64,'+base64.b64encode(b.getvalue()).decode()
+eyeimg=Image.open(MR+'eyes/materials/brown_eye.png').convert('RGB').resize((256,256),Image.LANCZOS)
+img.save(H+'mh/skin_preview.png')
+# fabric texture for jersey/shorts (mesh knit), grey so the material colour tints it
+fab=np.array(Image.fromarray((rng.random((256,256))*255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(.7)),float)
+yy,xx=np.mgrid[0:256,0:256];fab=200+((fab-128)*.25)-18*((np.sin(xx*1.6)*np.sin(yy*1.6))>.4)
+fabimg=Image.fromarray(fab.clip(0,255).astype(np.uint8)).convert('RGB')
+
+out={'bones':bones,'meshes':{'body':pack(body),'jersey':pack(jer,np.stack([np.full(len(jer_a),255),np.full(len(jer_a),255),np.full(len(jer_a),255),jer_a*255],1)),'shorts':pack(sho),'hair':pack(hair),'shoes':pack(shoe,col),'eyes':pack_rigid(eyes,headI)},
+     'tex':{'skin':uri(img,80),'eye':uri(eyeimg,80),'fab':uri(fabimg,70)},
+     'info':{'pelY':float(pelY),'ankY':float(ankY),'sole':SOLE}}
+s=json.dumps(out,separators=(',',':'))
+open(H+'mh/human.json','w').write(s);print('json KB',len(s)//1024)
