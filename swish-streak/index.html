@@ -372,72 +372,128 @@ const MI={};MO.names.forEach((n,i)=>MI[n]=i);
 const HOLD=354,SET=378,REL=410,FOLLOW=446;
 const mbuf=new Float32Array(MO.names.length*3);
 function sample(frame){const t=clamp((frame-MO.start)/2,0,MO.f.length-1),i=Math.floor(t),k=t-i,A=MO.f[i],B=MO.f[Math.min(i+1,MO.f.length-1)];for(let j=0;j<A.length;j++)mbuf[j]=A[j]+(B[j]-A[j])*k}
-const skinM=new THREE.MeshStandardMaterial({color:0x9c6544,roughness:.55});
-const jerM=new THREE.MeshStandardMaterial({color:0x1d5f6b,roughness:.78});
-const shoM=new THREE.MeshStandardMaterial({color:0x174b55,roughness:.8});
+// skin gets a faint warm sheen so it reads as skin and not plastic under the floodlights
+const skinM=new THREE.MeshPhysicalMaterial({color:0x8e5a3c,roughness:.5,sheen:.4,sheenColor:new THREE.Color(0xd08a66),sheenRoughness:.6});
+const jerTex=canvasTex(256,256,(g,w,h)=>{g.fillStyle='#1d5f6b';g.fillRect(0,0,w,h);g.globalAlpha=.07;for(let y=0;y<h;y+=3)for(let x=(y/3)%2*3;x<w;x+=6){g.fillStyle='#fff';g.fillRect(x,y,2,2)}},true,[4,4]);
+const jerM=new THREE.MeshStandardMaterial({color:0xffffff,map:jerTex,roughness:.82,side:THREE.DoubleSide});
+const trimM=new THREE.MeshStandardMaterial({color:0xff7a45,roughness:.7});
+const shoM=new THREE.MeshStandardMaterial({color:0x174b55,roughness:.8,side:THREE.DoubleSide});
 const sockM=new THREE.MeshStandardMaterial({color:0xf3f0ea,roughness:.85});
-const shoeM=new THREE.MeshStandardMaterial({color:0xeeeae2,roughness:.55});
+const shoeM=new THREE.MeshStandardMaterial({color:0xeeeae2,roughness:.5});
 const soleM=new THREE.MeshStandardMaterial({color:0xff7a45,roughness:.6});
-const hairM=new THREE.MeshStandardMaterial({color:0x1b1411,roughness:.95});
-const part=(geo,m)=>{const o=new THREE.Mesh(geo,m);o.castShadow=true;o.receiveShadow=true;scene.add(o);return o};
+const hairM=new THREE.MeshStandardMaterial({color:0x17110e,roughness:1});
+const eyeM=new THREE.MeshStandardMaterial({color:0xf2ede4,roughness:.25});
+const irisM=new THREE.MeshStandardMaterial({color:0x1a0f0a,roughness:.2});
+const lipM=new THREE.MeshStandardMaterial({color:0x5e3426,roughness:.6});
+const bandM=new THREE.MeshStandardMaterial({color:0xfff7ec,roughness:.9});
+const part=(geo,m,parent=scene)=>{const o=new THREE.Mesh(geo,m);o.castShadow=true;o.receiveShadow=true;parent.add(o);return o};
 const cap=(r,l,m)=>part(new THREE.CapsuleGeometry(r,Math.max(.01,l),6,16),m);
+const sph=(r,m,p)=>part(new THREE.SphereGeometry(r,18,14),m,p);
+// a limb segment whose radius follows a muscle profile [[t,r],...] from joint a (t=0) to joint b (t=1); scaled to length every frame
+function limb(prof,m,open=false){const pts=[];if(!open)pts.push(new THREE.Vector2(0,-.5));
+  for(const [t,r] of prof)pts.push(new THREE.Vector2(r,t-.5));if(!open)pts.push(new THREE.Vector2(0,.5));
+  const o=part(new THREE.LatheGeometry(pts,22),m);o.userData.limb=true;return o}
 sample(SET);const mlen=(a,b)=>{const A=MI[a]*3,B=MI[b]*3;return Math.hypot(mbuf[A]-mbuf[B],mbuf[A+1]-mbuf[B+1],mbuf[A+2]-mbuf[B+2])};
 const LU=mlen('RightArm','RightForeArm'),LF=mlen('RightForeArm','RightHand'),LH=mlen('RightHand','RightHandIndex1');
 const PL={};
-for(const s of['L','R']){PL['thigh'+s]=cap(.084,.28,skinM);PL['short'+s]=cap(.096,.13,shoM);PL['knee'+s]=part(new THREE.SphereGeometry(.058,12,10),skinM);
-  PL['shin'+s]=cap(.058,.3,skinM);PL['calf'+s]=cap(.066,.12,skinM);PL['sock'+s]=cap(.06,.1,sockM);PL['shoe'+s]=cap(.058,.17,shoeM);PL['sole'+s]=cap(.06,.18,soleM);
-  PL['delt'+s]=part(new THREE.SphereGeometry(.072,16,12),skinM);PL['uarm'+s]=cap(.054,LU-.1,skinM);PL['elb'+s]=part(new THREE.SphereGeometry(.044,12,10),skinM);PL['farm'+s]=cap(.044,LF-.08,skinM);
-  PL['hand'+s]=cap(.042,Math.max(.03,LH*.9),skinM);PL['hand'+s].scale.set(1.15,1,.62);PL['thumb'+s]=cap(.017,.04,skinM)}
-PL.torso=part(new THREE.CylinderGeometry(.19,.15,1,28,1),jerM);PL.torso.geometry.scale(1,1,.64);
-PL.yoke=cap(.074,.22,jerM);PL.yoke.scale.set(1,1,.82);
-PL.hips=part(new THREE.CylinderGeometry(.158,.17,.22,24),shoM);PL.hips.geometry.scale(1,1,.72);
-PL.neck=cap(.05,.06,skinM);
-PL.head=part(new THREE.SphereGeometry(.104,28,20),skinM);PL.head.geometry.scale(.9,1.12,1);
-PL.hair=part(new THREE.SphereGeometry(.11,28,14,0,Math.PI*2,0,Math.PI*.5),hairM);PL.hair.geometry.scale(.92,.95,1.02);
-PL.earL=part(new THREE.SphereGeometry(.022,8,6),skinM);PL.earR=part(new THREE.SphereGeometry(.022,8,6),skinM);
+for(const s of['L','R']){
+  PL['thigh'+s]=limb([[0,.088],[.12,.094],[.35,.092],[.7,.074],[.92,.058],[1,.05]],skinM);
+  PL['short'+s]=limb([[0,.118],[.5,.12],[1,.124]],shoM,true);
+  PL['hem'+s]=part(new THREE.TorusGeometry(.124,.007,6,24),trimM);
+  PL['knee'+s]=sph(.054,skinM);
+  PL['shin'+s]=limb([[0,.052],[.12,.06],[.28,.068],[.45,.062],[.75,.044],[1,.037]],skinM);
+  PL['sock'+s]=limb([[0,.046],[.6,.044],[1,.045]],sockM,true);
+  PL['shoe'+s]=limb([[0,.03],[.08,.052],[.35,.058],[.75,.052],[.95,.04],[1,.02]],shoeM);PL['shoe'+s].scale.set(1,1,.82);
+  PL['sole'+s]=limb([[0,.03],[.06,.058],[.5,.062],[.94,.05],[1,.02]],soleM);
+  PL['delt'+s]=sph(.07,skinM);PL['delt'+s].scale.set(1,1.08,1);
+  PL['uarm'+s]=limb([[0,.058],[.3,.06],[.55,.056],[.85,.044],[1,.04]],skinM);
+  PL['elb'+s]=sph(.04,skinM);
+  PL['farm'+s]=limb([[0,.042],[.18,.05],[.45,.043],[.85,.032],[1,.03]],skinM);
+  PL['wband'+s]=limb([[0,.036],[1,.036]],bandM,true);
+  PL['palm'+s]=part(new THREE.BoxGeometry(.082,.09,.03,2,2,1),skinM);
+  for(let i=0;i<4;i++)PL['fing'+s+i]=cap(.0115,.05-Math.abs(i-1.5)*.008,skinM);
+  PL['thumb'+s]=cap(.014,.045,skinM)}
+PL.torso=limb([[0,.17],[.12,.165],[.32,.162],[.55,.19],[.75,.2],[.9,.185],[1,.12]],jerM);PL.torso.geometry.scale(1,1,.66);
+PL.trap=cap(.07,.2,skinM);PL.trap.scale.set(1,1,.78);
+PL.collar=part(new THREE.TorusGeometry(.085,.009,6,24),trimM);
+PL.hips=part(new THREE.CylinderGeometry(.165,.175,.24,24),shoM);PL.hips.geometry.scale(1,1,.74);
+PL.belt=part(new THREE.TorusGeometry(.168,.012,6,28),trimM);PL.belt.geometry.scale(1,.74,1);
+PL.neck=limb([[0,.058],[.5,.052],[1,.05]],skinM,true);
+// head: skull + jaw + face parts parented to it (face looks along -z, the head's local "forward")
+PL.head=new THREE.Group();scene.add(PL.head);
+{const H=PL.head;const skull=sph(.1,skinM,H);skull.scale.set(.9,1.02,1.02);
+  const jaw=sph(.08,skinM,H);jaw.scale.set(.92,.85,.95);jaw.position.set(0,-.05,-.018);
+  const chin=sph(.032,skinM,H);chin.position.set(0,-.112,-.058);
+  const hair=part(new THREE.SphereGeometry(.104,24,12,0,Math.PI*2,0,Math.PI*.52),hairM,H);hair.scale.set(.92,1,1.04);hair.position.set(0,.012,.006);hair.rotation.x=.22;
+  const beard=part(new THREE.SphereGeometry(.083,20,10,0,Math.PI*2,Math.PI*.55,Math.PI*.45),hairM,H);beard.scale.set(.93,.88,.97);beard.position.set(0,-.046,-.02);
+  for(const sx of[-1,1]){const ew=sph(.016,eyeM,H);ew.scale.set(1,.7,.6);ew.position.set(sx*.034,.012,-.084);
+    const ir=sph(.0085,irisM,H);ir.position.set(sx*.034,.012,-.092);
+    const br=part(new THREE.BoxGeometry(.036,.008,.012),hairM,H);br.position.set(sx*.035,.034,-.088);br.rotation.z=sx*-.12;
+    const ear=sph(.022,skinM,H);ear.scale.set(.5,1,.8);ear.position.set(sx*.09,0,.004);
+    const cheek=sph(.024,skinM,H);cheek.scale.set(1,.8,.6);cheek.position.set(sx*.044,-.022,-.068)}
+  const nose=part(new THREE.ConeGeometry(.012,.032,10),skinM,H);nose.position.set(0,-.012,-.094);nose.rotation.x=-1.25;
+  const tip=sph(.011,skinM,H);tip.scale.set(1.3,1,1);tip.position.set(0,-.024,-.098);
+  const lip=part(new THREE.CapsuleGeometry(.007,.03,4,8),lipM,H);lip.rotation.z=Math.PI/2;lip.position.set(0,-.058,-.087);
+  const band=part(new THREE.CylinderGeometry(.097,.099,.022,28,1,true),bandM,H);band.scale.set(.93,1,1.05);band.position.set(0,.05,0);band.rotation.x=.12}
 {const num=canvasTex(256,256,(g,w,h)=>{g.clearRect(0,0,w,h);g.fillStyle='#fff7ec';g.font='bold 170px "Archivo Black",Impact,sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText('3',w/2,h/2+8);g.strokeStyle='#ff7a45';g.lineWidth=6;g.strokeText('3',w/2,h/2+8)});
-  const m=new THREE.Mesh(new THREE.PlaneGeometry(.2,.2),new THREE.MeshStandardMaterial({map:num,transparent:true,roughness:.8,polygonOffset:true,polygonOffsetFactor:-1}));m.position.set(0,.08,.123);PL.torso.add(m);PL.num=m}
+  const m=new THREE.Mesh(new THREE.PlaneGeometry(.2,.2),new THREE.MeshStandardMaterial({map:num,transparent:true,roughness:.8,polygonOffset:true,polygonOffsetFactor:-1}));m.position.set(0,.12,.135);PL.torso.add(m);PL.num=m}
 const Y=new THREE.Vector3(0,1,0),qv=V(),bm=new THREE.Matrix4();
-function seg(o,a,b){o.position.addVectors(a,b).multiplyScalar(.5);qv.subVectors(b,a).normalize();o.quaternion.setFromUnitVectors(Y,qv)}
+function seg(o,a,b){o.position.addVectors(a,b).multiplyScalar(.5);qv.subVectors(b,a);const l=qv.length();qv.divideScalar(l||1);o.quaternion.setFromUnitVectors(Y,qv);if(o.userData.limb)o.scale.y=l}
 function ik(S,T,a,b,pole,E,H){const d=V().subVectors(T,S);let L=d.length();const dir=d.divideScalar(L||1);L=clamp(L,Math.abs(a-b)+.01,a+b-.002);
   const ca=(a*a+L*L-b*b)/(2*a*L),sa=Math.sqrt(Math.max(0,1-ca*ca));const pv=V().subVectors(pole,S);pv.addScaledVector(dir,-pv.dot(dir));if(pv.lengthSq()<1e-8)pv.set(0,-1,0);pv.normalize();
   E.copy(S).addScaledVector(dir,ca*a).addScaledVector(pv,sa*a);H.copy(E).addScaledVector(V().subVectors(T,E).normalize(),b)}
-const J={};MO.names.forEach(n=>J[n]=V());['pel','kneeL','kneeR','ankL','ankR','toeL','toeR','heelL','heelR'].forEach(k=>J[k]=V());
-const pose={F:V(),f:V(),r:V(),bend:0,bodyY:0,frame:HOLD};
+const J={};MO.names.forEach(n=>J[n]=V());['pel','kneeL','kneeR','ankL','ankR','toeL','toeR','heelL','heelR','dE','dH','dB'].forEach(k=>J[k]=V());
+// drib: 0..1 how much the arms follow the dribble instead of the recording; dball: the ball while dribbling
+const pose={F:V(),f:V(),r:V(),bend:0,bodyY:0,frame:HOLD,drib:0,dball:V(),holdB:V(),dhand:V(),lhand:V()};
 function basisFrom(x,y,out){const z=V().crossVectors(x,y).normalize();const xx=V().crossVectors(y,z).normalize();bm.makeBasis(xx,y,z);out.setFromRotationMatrix(bm)}
+function armTo(S,sh,target,tipDir,pole,w){if(w<=0)return;const E=J.dE,H=J.dH;ik(sh,target,LU,LF,pole,E,H);
+  J[S+'ForeArm'].lerp(E,w);J[S+'Hand'].lerp(H,w);J[S+'HandIndex1'].lerp(V().copy(H).addScaledVector(tipDir,LH),w)}
 function applyPose(){const {F,f,r}=pose,u=UP,air=pose.bodyY;
   sample(pose.frame);
   J.pel.copy(F).addScaledVector(u,.97-.25*pose.bend+air).addScaledVector(f,-.06*pose.bend);
-  // lean the recorded upper body forward a little while crouched
-  const lean=.28*pose.bend,cl=Math.cos(lean),sl=Math.sin(lean);
-  for(const n of MO.names){const i=MI[n]*3;let x=mbuf[i],y=mbuf[i+1],z=mbuf[i+2];if(y>0){const y2=y*cl-z*sl,z2=y*sl+z*cl;y=y2;z=z2}J[n].copy(J.pel).addScaledVector(r,x).addScaledVector(u,y).addScaledVector(f,z)}
+  const lean=.28*pose.bend,sl=Math.sin(lean);
+  for(const n of MO.names){const i=MI[n]*3,x=mbuf[i],y=mbuf[i+1];let z=mbuf[i+2];if(y>0)z+=y*sl;J[n].copy(J.pel).addScaledVector(r,x).addScaledVector(u,y).addScaledVector(f,z)}
+  pose.holdB.copy(ballPos());
+  // dribble: the right hand rides the top of the ball, the left arm stays up as a guard
+  const w=pose.drib;
+  if(w>0){const sh=J.RightArm;
+    armTo('Right',sh,pose.dhand,V().copy(f).multiplyScalar(.55).addScaledVector(u,-.8).addScaledVector(r,-.1).normalize(),V().copy(sh).addScaledVector(f,-.6).addScaledVector(r,.9).addScaledVector(u,-.5),w);
+    const ls=J.LeftArm;pose.lhand.copy(ls).addScaledVector(f,.34).addScaledVector(r,-.12).addScaledVector(u,-.3);
+    armTo('Left',ls,pose.lhand,V().copy(f).multiplyScalar(.7).addScaledVector(u,.3).addScaledVector(r,.2).normalize(),V().copy(ls).addScaledVector(f,-.4).addScaledVector(r,-.9).addScaledVector(u,-.6),w)}
   const lift=air>0?air*.92:0;
   for(const [s,hip,sx,fx] of[['L','LeftUpLeg',-.15,-.12],['R','RightUpLeg',.12,.12]]){
     J['ank'+s].copy(F).addScaledVector(r,sx).addScaledVector(f,fx).addScaledVector(u,.09+lift);
     ik(J[hip],J['ank'+s],.45,.44,V().copy(J[hip]).addScaledVector(f,1).addScaledVector(r,sx*1.2),J['knee'+s],J['ank'+s]);
     const point=air>.02?.55:0,toeDir=V().copy(f).addScaledVector(r,sx*.9).normalize();
-    J['heel'+s].copy(J['ank'+s]).addScaledVector(toeDir,-.06).addScaledVector(u,-.045);
-    J['toe'+s].copy(J['ank'+s]).addScaledVector(toeDir,.17*(1-point*.3)).addScaledVector(u,-.06-.08*point);
-    seg(PL['thigh'+s],J[hip],J['knee'+s]);seg(PL['short'+s],J[hip],V().lerpVectors(J[hip],J['knee'+s],.45));
-    PL['knee'+s].position.copy(J['knee'+s]);seg(PL['shin'+s],J['knee'+s],J['ank'+s]);
-    seg(PL['calf'+s],V().lerpVectors(J['knee'+s],J['ank'+s],.12).addScaledVector(f,-.018),V().lerpVectors(J['knee'+s],J['ank'+s],.5).addScaledVector(f,-.012));
-    seg(PL['sock'+s],V().lerpVectors(J['knee'+s],J['ank'+s],.72),J['ank'+s]);
-    seg(PL['shoe'+s],J['heel'+s],J['toe'+s]);seg(PL['sole'+s],V().copy(J['heel'+s]).addScaledVector(u,-.012),V().copy(J['toe'+s]).addScaledVector(u,-.012))}
+    J['heel'+s].copy(J['ank'+s]).addScaledVector(toeDir,-.07).addScaledVector(u,-.05);
+    J['toe'+s].copy(J['ank'+s]).addScaledVector(toeDir,.2*(1-point*.3)).addScaledVector(u,-.06-.08*point);
+    seg(PL['thigh'+s],J[hip],J['knee'+s]);
+    const hem=V().lerpVectors(J[hip],J['knee'+s],.66);seg(PL['short'+s],V().lerpVectors(J[hip],J['knee'+s],-.12),hem);
+    PL['hem'+s].position.copy(hem);PL['hem'+s].quaternion.copy(PL['short'+s].quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),Math.PI/2));
+    PL['knee'+s].position.copy(J['knee'+s]).addScaledVector(f,.012);seg(PL['shin'+s],J['knee'+s],J['ank'+s]);
+    seg(PL['sock'+s],V().lerpVectors(J['knee'+s],J['ank'+s],.68),V().copy(J['ank'+s]).addScaledVector(u,-.02));
+    seg(PL['shoe'+s],V().copy(J['heel'+s]).addScaledVector(u,.035),V().copy(J['toe'+s]).addScaledVector(u,.02));
+    seg(PL['sole'+s],V().copy(J['heel'+s]).addScaledVector(u,-.008),V().copy(J['toe'+s]).addScaledVector(u,-.008))}
   for(const [s,S] of[['L','Left'],['R','Right']]){const sh=J[S+'Arm'],el=J[S+'ForeArm'],wr=J[S+'Hand'],tip=J[S+'HandIndex1'];
-    PL['delt'+s].position.copy(sh).addScaledVector(V().subVectors(el,sh).normalize(),.025);seg(PL['uarm'+s],sh,el);PL['elb'+s].position.copy(el);seg(PL['farm'+s],el,wr);
-    const hd=V().subVectors(tip,wr).normalize();seg(PL['hand'+s],V().copy(wr).addScaledVector(hd,.01),V().copy(wr).addScaledVector(hd,LH+.02));
-    const side=V().crossVectors(hd,V().subVectors(wr,el).normalize().cross(hd).lengthSq()>1e-6?V().subVectors(wr,el).normalize():f).normalize();
-    seg(PL['thumb'+s],V().copy(wr).addScaledVector(hd,.03),V().copy(wr).addScaledVector(hd,.07).addScaledVector(side,s==='R'?.035:-.035))}
+    PL['delt'+s].position.copy(sh).addScaledVector(V().subVectors(el,sh).normalize(),.03);seg(PL['uarm'+s],sh,el);PL['elb'+s].position.copy(el);seg(PL['farm'+s],el,wr);
+    seg(PL['wband'+s],V().lerpVectors(el,wr,.8),V().lerpVectors(el,wr,.95));
+    const hd=V().subVectors(tip,wr).normalize(),fa=V().subVectors(wr,el).normalize();
+    let side=V().crossVectors(hd,fa);if(side.lengthSq()<1e-4)side.crossVectors(hd,f);side.normalize();
+    const nrm=V().crossVectors(side,hd).normalize();
+    const pc=V().copy(wr).addScaledVector(hd,.05);bm.makeBasis(side,hd,nrm);PL['palm'+s].quaternion.setFromRotationMatrix(bm);PL['palm'+s].position.copy(pc);if(s==='L')side.negate();
+    for(let i=0;i<4;i++){const o=V().copy(wr).addScaledVector(hd,.095).addScaledVector(side,(i-1.5)*.021);const curl=V().copy(hd).addScaledVector(nrm,s==='R'?-.35:-.35).normalize();
+      seg(PL['fing'+s+i],o,V().copy(o).addScaledVector(curl,.055-Math.abs(i-1.5)*.008))}
+    const tb=V().copy(wr).addScaledVector(hd,.03).addScaledVector(side,-.04);seg(PL['thumb'+s],tb,V().copy(tb).addScaledVector(hd,.035).addScaledVector(side,-.025).addScaledVector(nrm,-.02))}
   // torso from hips to neck, oriented by the shoulder line
   const neckB=J.Neck1,spY=V().subVectors(neckB,J.pel).normalize(),shX=V().subVectors(J.RightArm,J.LeftArm).normalize();
-  basisFrom(shX,spY,PL.torso.quaternion);const tl=J.pel.distanceTo(neckB);PL.torso.scale.set(1,tl*.86,1);PL.torso.position.copy(J.pel).addScaledVector(spY,tl*.52);
-  PL.num.scale.set(1,1/(tl*.86),1);
-  const hipX=V().subVectors(J.RightUpLeg,J.LeftUpLeg).normalize();basisFrom(hipX,UP,PL.hips.quaternion);PL.hips.position.copy(J.pel).addScaledVector(UP,-.02);
-  seg(PL.yoke,J.LeftArm,J.RightArm);seg(PL.neck,J.Neck1,J.Head);
-  const hy=V().subVectors(J.Head_end,J.Head).normalize();PL.head.position.lerpVectors(J.Head,J.Head_end,.5);basisFrom(shX,hy,PL.head.quaternion);
-  const hq=PL.head.quaternion,hz=V(0,0,1).applyQuaternion(hq),hx=V(1,0,0).applyQuaternion(hq);
-  PL.hair.position.copy(PL.head.position).addScaledVector(hy,.012).addScaledVector(hz,.014);PL.hair.quaternion.copy(hq).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),-.35));
-  PL.earL.position.copy(PL.head.position).addScaledVector(hx,-.094);PL.earR.position.copy(PL.head.position).addScaledVector(hx,.094)}
+  basisFrom(shX,spY,PL.torso.quaternion);const tl=J.pel.distanceTo(neckB);PL.torso.scale.set(1,tl*.98,1);PL.torso.position.copy(J.pel).addScaledVector(spY,tl*.47);
+  PL.num.scale.set(1,1/(tl*.98),1);
+  PL.collar.position.copy(J.pel).addScaledVector(spY,tl*.95);PL.collar.quaternion.copy(PL.torso.quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),Math.PI/2));PL.collar.scale.set(1.15,.75,1);
+  const hipX=V().subVectors(J.RightUpLeg,J.LeftUpLeg).normalize();basisFrom(hipX,UP,PL.hips.quaternion);PL.hips.position.copy(J.pel).addScaledVector(UP,-.03);
+  PL.belt.position.copy(J.pel).addScaledVector(UP,.085);PL.belt.quaternion.copy(PL.hips.quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),Math.PI/2));
+  seg(PL.trap,V().lerpVectors(J.LeftArm,J.Neck1,.15),V().lerpVectors(J.RightArm,J.Neck1,.15));PL.trap.position.addScaledVector(spY,-.025);
+  seg(PL.neck,J.Neck1,J.Head);
+  const hy=V().subVectors(J.Head_end,J.Head).normalize();PL.head.position.lerpVectors(J.Head,J.Head_end,.45);basisFrom(shX,hy,PL.head.quaternion)}
 
 // ---------- game state ----------
 let best=0;try{best=+localStorage.getItem('swishStreak3Best')||0}catch(e){}
@@ -445,7 +501,7 @@ $('best').textContent=best;
 let state='menu',streak=0,swishes=0,chain=0,spot=2,wind=0,yaw=0,view=0,scored=false,touched=false,netTouch=false,cross=null,shotT=0,scoreT=0,resT=0,feedback=null;
 const windV=V(),f0=V(),r0=V(),F0=V();
 let leg='idle',legT=0,legD=0,crouchT0=0,vy=0,tLeft=null,landT=0;
-let arm='idle',armS=0,tRight=null,follow=0,shot={};
+let dribT=0,arm='idle',armS=0,tRight=null,follow=0,shot={};
 const ballAt=V();
 function spotFrame(i){f0.set(RIM.x-SPOTS[i].x,0,RIM.z-SPOTS[i].z).normalize();r0.crossVectors(f0,UP).normalize();F0.copy(SPOTS[i]).addScaledVector(f0,-.28)}
 function drawSpots(){const pts=[[10,40],[28,14],[60,6],[92,14],[110,40]];
@@ -465,15 +521,22 @@ function updatePlayer(dt){
   else if(leg==='extend'){legT+=dt;pose.bend=legD*(1-sm(0,.17,legT));if(legT>=.17){vy=.55+2.5*legD;leg='air'}}
   else if(leg==='air'){pose.bodyY+=vy*dt;vy-=G*dt;pose.bend=lerp(pose.bend,.05,dt*8);if(pose.bodyY<=0&&vy<0){pose.bodyY=0;leg='land';landT=0;sfx.land(-vy)}}
   else if(leg==='land'){landT+=dt;pose.bend=.38*legD*Math.sin(Math.min(1,landT/.35)*Math.PI);if(landT>.35){leg='idle';pose.bend=0}}
-  else pose.bend=lerp(pose.bend,0,1-Math.exp(-dt*10));
+  else pose.bend=lerp(pose.bend,.13*pose.drib,1-Math.exp(-dt*10));
   // the arms follow the recorded shot: hold -> set (right held) -> release and follow-through (right let go)
   if(arm==='set'){armS=Math.min(1,armS+dt/.3);pose.frame=lerp(HOLD,SET,sm(0,1,armS))}
   else if(arm==='ext'){pose.frame=Math.min(FOLLOW,pose.frame+dt*120*1.35);if(held&&pose.frame>=REL-2)release(ballPos());if(pose.frame>=FOLLOW){arm='follow';follow=0}}
   else if(arm==='follow'){follow+=dt;if(follow>.7&&leg==='idle')arm='rest'}
   else if(arm==='rest'){pose.frame+=(HOLD-pose.frame)*Math.min(1,dt*2.5)}
   else pose.frame=HOLD+Math.sin(clock*1.7)*1.5;
+  // idle dribble until a button is pressed; the ball is gathered into the shot pocket on the first press
+  const dGo=arm==='idle'&&leg==='idle'&&held&&(state==='ready'||state==='menu')?1:0;
+  pose.drib+=(dGo-pose.drib)*Math.min(1,dt*(dGo?2.5:13));
+  {const ph0=dribT%1;dribT+=dt/.6;const ph=dribT%1,s=Math.abs(2*ph-1),top=.84-.12*pose.bend;
+    if(ph0<.5&&ph>=.5&&state==='ready'&&pose.drib>.5)sfx.bounce(3.2);
+    pose.dball.copy(pose.F).addScaledVector(pose.r,.3).addScaledVector(pose.f,.34).addScaledVector(UP,RB+(top-RB)*s*(2-s));
+    const hy=Math.max(pose.dball.y+RB,top+RB-.16);pose.dhand.copy(pose.dball).addScaledVector(pose.f,-.06).addScaledVector(pose.r,.01);pose.dhand.y=hy+.03}
   applyPose();
-  if(held)ballAt.copy(ballPos())}
+  if(held){ballAt.copy(pose.holdB).lerp(pose.dball,pose.drib);if(pose.drib>.05)ball.rotateOnWorldAxis(pose.r,-dt*6*pose.drib)}}
 function ballPos(){const w=sm(SET+6,REL-4,pose.frame);
   const mid=V().addVectors(J.RightHand,J.LeftHand).multiplyScalar(.5).addScaledVector(pose.f,.06);
   const hd=V().subVectors(J.RightHandIndex1,J.RightHand).normalize();
@@ -491,7 +554,7 @@ function release(p){held=false;const fa=V(RIM.x-p.x,0,RIM.z-p.z).normalize(),ra=
   feedback=fb;showFb(fb)}
 window.__g={state:()=>state,streak:()=>streak,spot:()=>spot,setSpot:i=>{spot=i;prep()},calm:()=>{wind=0;windV.set(0,0,0)},tod:v=>{todT=tod=v;applyTod()},
   fire:(mul,y=0)=>{if(state!=='ready')return;yaw=y;shot.mul=mul-1;arm='ext';pose.frame=SET;tRight=clock},
-  press:(side,down)=>side==='L'?(down?kneeDown():kneeUp()):(down?armDown():armUp())};
+  peek:a=>{camOv=a},press:(side,down)=>side==='L'?(down?kneeDown():kneeUp()):(down?armDown():armUp())};
 
 function made(){scored=true;scoreT=shotT;streak++;const b=$('streak');b.textContent=streak;b.classList.add('pop');setTimeout(()=>b.classList.remove('pop'),180);
   const clean=!touched;if(clean){swishes++;chain++}else chain=0;sfx.swish();setTimeout(()=>sfx.chime(Math.min(3,chain)),120);
@@ -528,10 +591,11 @@ $('copy').onclick=async()=>{const t=`Swish Streak 3PT：${streak}本連続（${s
 sfx.land=v=>{const k=clamp(v/3,.2,1);osc(90,.12,'sine',.25*k,50);noise(.06,'lowpass',300,.7,.2*k)};
 
 // ---------- camera ----------
-const camPos=V(),camTgt=V(),look=V();
-function camGoal(){if(view===0){camPos.copy(F0).addScaledVector(f0,-3.9).addScaledVector(UP,2.55).addScaledVector(r0,.6);camTgt.copy(F0).addScaledVector(f0,3.2).addScaledVector(UP,1.45)}
-  else{camPos.copy(F0).addScaledVector(r0,7.2).addScaledVector(f0,3.0).addScaledVector(UP,1.75);camTgt.copy(F0).addScaledVector(f0,3.3).addScaledVector(UP,1.7)}
-  if(state==='fly'||state==='result'){const k=sm(0,1.2,shotT);camTgt.lerp(bp,.28*k);if(view===0)camPos.addScaledVector(f0,1.2*k).addScaledVector(UP,.3*k)}}
+const camPos=V(),camTgt=V(),look=V();let camOv=null;
+function camGoal(){if(view===0){camPos.copy(F0).addScaledVector(f0,-2.9).addScaledVector(UP,2.1).addScaledVector(r0,.7);camTgt.copy(F0).addScaledVector(f0,4).addScaledVector(UP,1.42)}
+  else{camPos.copy(F0).addScaledVector(r0,5.2).addScaledVector(f0,2.1).addScaledVector(UP,1.55);camTgt.copy(F0).addScaledVector(f0,2.9).addScaledVector(UP,1.65)}
+  if(state==='fly'||state==='result'){const k=sm(0,1.2,shotT);camTgt.lerp(bp,.28*k);if(view===0)camPos.addScaledVector(f0,1.2*k).addScaledVector(UP,.3*k)}
+  if(camOv){camPos.copy(F0).addScaledVector(r0,camOv[0]).addScaledVector(UP,camOv[1]).addScaledVector(f0,camOv[2]);camTgt.copy(F0).addScaledVector(r0,camOv[3]).addScaledVector(UP,camOv[4]).addScaledVector(f0,camOv[5])}}
 function snapCam(){camGoal();cam.position.copy(camPos);look.copy(camTgt)}
 function resize(){const w=cv.clientWidth,h=cv.clientHeight;R.setSize(w,h,false);cam.aspect=w/h;cam.fov=w<h?clamp(2*Math.atan(Math.tan(23*Math.PI/180)/(w/h))*180/Math.PI,55,80):55;cam.updateProjectionMatrix()}
 const ro=new ResizeObserver(resize);ro.observe(cv);resize();
