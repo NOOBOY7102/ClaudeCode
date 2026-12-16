@@ -38,8 +38,9 @@ RACE={'african':.55,'caucasian':.25,'asian':.2} if STYLE!='jp' else {'asian':.82
 for r,w in RACE.items():target(T+f'{r}-male-young.target',w)
 if STYLE=='jp':
     FT=MR+'targets/'
-    for f,w in [('head/head-oval',.35),('head/head-scale-horiz-decr',.15),('chin/chin-prominent-incr',.35),('chin/chin-width-decr',.15),('chin/chin-height-incr',.15),
-                ('cheek/l-cheek-bones-incr',.3),('cheek/r-cheek-bones-incr',.3),('cheek/l-cheek-volume-decr',.35),('cheek/r-cheek-volume-decr',.35),
+    for f,w in [('head/head-oval',.45),('head/head-scale-horiz-decr',.28),('chin/chin-prominent-incr',.35),('chin/chin-width-decr',.45),('chin/chin-height-incr',.15),('chin/chin-bones-decr',.35),
+                ('cheek/l-cheek-bones-incr',.3),('cheek/r-cheek-bones-incr',.3),('cheek/l-cheek-volume-decr',.6),('cheek/r-cheek-volume-decr',.6),
+                ('nose/nose-scale-horiz-decr',.3),('nose/nose-flaring-decr',.35),('nose/nose-point-width-decr',.3),('mouth/mouth-lowerlip-volume-decr',.25),('mouth/mouth-upperlip-volume-decr',.15),
                 ('eyebrows/eyebrows-trans-down',.25),('eyebrows/eyebrows-angle-up',.2),('neck/neck-scale-horiz-incr',.25)]:
         try:target(FT+f+'.target',w)
         except FileNotFoundError:print('missing',f)
@@ -290,6 +291,19 @@ def drape(m,iters=25,ymin=-1e9,cz=0.0,ymax=1e9):
     U[:,0]=r*np.cos(th);U[:,2]=cz+r*np.sin(th)
     m['pos']=U[wid]
     return m
+
+def hang(m,y0,flare=.05,nb=72,cz=0.0):
+    """below y0 the cloth falls straight from the widest ring above (no waist hugging)"""
+    P=m['pos'].copy();th=np.arctan2(P[:,2]-cz,P[:,0]);r=np.hypot(P[:,0],P[:,2]-cz);bi=((th+np.pi)/(2*np.pi)*nb).astype(int)%nb
+    ring=np.zeros(nb);sel=(P[:,1]>y0-.03)&(P[:,1]<y0+.03)
+    for b_ in range(nb):
+        q=r[sel&(bi==b_)]
+        ring[b_]=q.max() if len(q) else 0
+    for _ in range(3):ring=np.maximum(ring,.5*(np.roll(ring,1)+np.roll(ring,-1)))
+    lo=P[:,1]<y0;tt=np.clip((y0-P[:,1])/.35,0,1)
+    want=ring[bi]*(.97+flare*tt)
+    r2=np.where(lo,np.maximum(r,want*(1-np.exp(-tt*8))+r*np.exp(-tt*8)),r)
+    P[:,0]=r2*np.cos(th);P[:,2]=cz+r2*np.sin(th);m['pos']=P;return m
 # jersey (tank top): torso of the tights helper, arm holes cut by arm weight and distance from the body axis
 chestY=J['joint-spine-1'][1]
 jersey_f=[f for f in tights_f if fy(f)>pelY-.05 and fy(f)<neckY+.02 and farm(f)<.35]
@@ -303,21 +317,22 @@ def jersey_keep(p):
     d_neck=(yc-y)+ .6*max(0,x-.085)
     return np.clip(.5+60*min(d_arm,d_neck),0,1)
 # shorts: hips down to above the knee
-hemY=kneeY+.015
+hemY=kneeY-.005
 shorts_f=[f for f in tights_f if fy(f)<pelY+.075 and fy(f)>hemY and farm(f)<.05]
 print('jersey faces',len(jersey_f),'shorts faces',len(shorts_f),'hair',len(hair_f))
-jer=build(jersey_f,subdiv=1,offset=lambda s,p:.013+.03*np.clip((chestY-p[:,1])/(chestY-pelY),0,1)**1.3)
+jer=build(jersey_f,subdiv=1,offset=lambda s,p:.016+.045*np.clip((chestY+.05-p[:,1])/(chestY-pelY),0,1)**1.1)
 jer_a=np.array([jersey_keep(sum(w*V[v] for v,w in ww)) for ww in jer['wts']])
 keep_t=[t for t in jer['tri'] if jer_a[t].max()>=.05];used=sorted({int(v) for t in keep_t for v in t});remap={v:i for i,v in enumerate(used)}
 jer={'src':jer['src'][used],'pos':jer['pos'][used],'nrm':jer['nrm'][used],'uv':jer['uv'][used],'wts':[jer['wts'][i] for i in used],'tri':np.array([[remap[int(v)] for v in t] for t in keep_t])};jer_a=jer_a[used]
 jer=drape(jer,iters=25,ymax=chestY+.02)
-sho=drape(build(shorts_f,lambda s,p:.016+.042*np.clip((pelY-.03-p[:,1])/(pelY-hemY),0,1)**1.1,subdiv=1),iters=20,ymin=pelY-.12)
+jer=hang(jer,chestY-.02,flare=.06)
+sho=drape(build(shorts_f,lambda s,p:.018+.06*np.clip((pelY-.03-p[:,1])/(pelY-hemY),0,1)**1.1,subdiv=1),iters=20,ymin=pelY-.12)
 # keep the jersey hem over the shorts: tuck nothing, just let it hang; shorts waistband sits above
 # short hair: a thin shell over the scalp of the body mesh (the helper hair is long hair)
 eY=J['joint-l-eye'][1];eZ=J['joint-l-eye'][2];hc=J['joint-head']
 HZC=eZ-.085
 _TH=np.array([0,.55,.95,1.05,1.18,1.35,1.75,2.3,np.pi])
-_YH=np.array([.054,.064,.024,-.022,-.018,.036,.032,-.03,-.072])
+_YH=np.array([.054,.064,.024,-.022,-.018,.036,.032,-.03,-.072])-np.array([.012,.012,.008,.004,.004,.006,.006,.006,.006])
 def hdens(P):
     """smooth analytic hairline: density 0..1 for points on the head"""
     P=np.atleast_2d(P);th=np.abs(np.arctan2(P[:,0],P[:,2]-HZC))
@@ -330,11 +345,11 @@ hair_f=[f for f in body_f if V[faces[f][0]][:,1].min()>1.4 and scalp(f)]
 hair=build(hair_f,lambda s,p:np.full(len(p),.0028),subdiv=1)
 
 # ---------- hair: strand cards grown over the scalp (medium layered cut, fringe to the brows) ----------
-def make_hair_cards(N=1900,seed=3):
-    """short side-parted cut: strand bundles combed from a part line, hugging the skull, fringe swept across"""
+def make_hair_cards(N=5200,seed=3):
+    """natural medium cut: volume on top, fringe falling to the brows, sides over the ear tops, nape covered"""
     import trimesh
     R=np.random.default_rng(seed)
-    headF=[f for f in body_f if V[faces[f][0]][:,1].min()>eY-.16]
+    headF=[f for f in body_f if V[faces[f][0]][:,1].min()>eY-.2]
     tris=[]
     for f in headF:
         fv=faces[f][0]
@@ -345,58 +360,58 @@ def make_hair_cards(N=1900,seed=3):
         fv=faces[f][0]
         for i in range(1,len(fv)-1):sc.append((fv[0],fv[i],fv[i+1]))
     scalpM=trimesh.Trimesh(V,np.array(sc),process=False)
-    roots,fi=trimesh.sample.sample_surface_even(scalpM,N*4,seed=seed);ok=(hdens(roots)>.85)&(roots[:,1]>eY-.04);roots=roots[ok][:N];fi=fi[ok][:N];rn=scalpM.face_normals[fi];N=len(roots)
+    roots,fi=trimesh.sample.sample_surface_even(scalpM,N*4,seed=seed);ok=(hdens(roots)>.8);roots=roots[ok][:N];fi=fi[ok][:N];rn=scalpM.face_normals[fi];N=len(roots)
     PQ=trimesh.proximity.ProximityQuery(head)
-    partX=.032                     # part on the player's left
-    crown=np.array([0,eY+.11,eZ-.09])
-    pos=[];uv=[];tri=[];nrm=[];base=0
-    cols=[]
+    partX=.035
+    crown=np.array([0,eY+.115,eZ-.1])
+    pos=[];uv=[];tri=[];nrm=[];base=0;cols=[]
+    G=np.array([0,-1.,0])
     for k in range(N):
         p=roots[k].copy();n=rn[k]
-        front=p[2]>eZ-.045 and p[1]>eY+.03;top=p[1]>eY+.075;back=p[2]<eZ-.075
-        sideburn=abs(p[0])>.055 and p[1]<eY+.035 and not back
-        upv=np.array([0,1.,0]);upt=upv-n*np.dot(upv,n);upt/=np.linalg.norm(upt)+1e-9
+        front=p[2]>eZ-.05 and p[1]>eY+.02;top=p[1]>eY+.07 and not front;back=p[2]<eZ-.095
+        sideburn=abs(p[0])>.058 and p[1]<eY+.03 and not back
         sx=1. if p[0]>partX else -1.
+        if sideburn:continue
         if front:
-            # fringe lifted off the forehead and swept to the side (away from the part)
-            d=upt*1.0+np.array([sx*.9 if sx>0 else -.5,0,-.2])
+            d=np.array([.55 if p[0]>partX else -.25,-.15,1.0])
         elif top:
-            d=np.array([sx*.9,0,-.6])+upt*.2
+            d=np.array([sx*.75,.1,.35 if p[2]>eZ-.09 else -.55])
         else:
-            d=p-crown;d[1]=-abs(d[1])-.05
-        d=d-n*np.dot(d,n);d/=np.linalg.norm(d)+1e-9
-        if front:L=.05*(0.8+0.4*R.random())
-        elif top:L=.05*(0.8+0.4*R.random())
-        elif sideburn:L=.012
-        elif back:L=.022*(0.8+0.4*R.random())
-        else:L=.02*(0.8+0.4*R.random())
-        lay=(.003+.009*R.random()) if (top or front) else (.0012+.0015*R.random())
-        segs=6;pts=[p+n*.001];dirv=d.copy()
+            d=p-crown;d[1]=-abs(d[1])*.6
+        d=d-n*np.dot(d,n)*.7;d/=np.linalg.norm(d)+1e-9
+        rr=0.85+0.3*R.random()
+        if front:L=.085*rr
+        elif top:L=.105*rr
+        elif sideburn:L=.035*rr
+        elif back:L=.085*rr
+        else:L=.075*rr
+        lay=(.011+.006*R.random()) if top else (.007+.004*R.random()) if front else (.0045+.0025*R.random())
+        segs=8;pts=[p+n*.001];dirv=d.copy()
         for i in range(segs):
             t=(i+1)/segs
-            dirv=dirv+np.array([0,-1.,0])*(.03+.35*t*t)*.3;dirv/=np.linalg.norm(dirv)
+            dirv=dirv+G*(.04+.4*t)*(.25 if (top or front) else .45);dirv/=np.linalg.norm(dirv)
             q=pts[-1]+dirv*L/segs
             cp,_,tid=PQ.on_surface([q]);cp=cp[0];nn=head.face_normals[tid[0]]
-            sd=np.dot(q-cp,nn);want=lay*(.5+.5*min(1,t*3))
-            q=q+nn*(want-sd)          # hug the skull at the layer height (no flaring)
-            if q[1]<eY+.045 and q[2]>eZ-.04:q[1]=max(q[1],eY+.045)
+            sd=np.dot(q-cp,nn);want=lay*(.35+.65*min(1,t*2.2))
+            q=q+nn*(want-sd)
+            if q[2]>eZ-.035 and q[1]<eY+.034:q[1]=eY+.034+(q[1]-eY-.034)*.0;q[2]+=.002
             pts.append(q)
         pts=np.array(pts)
-        w0=.009+.006*R.random();br_=.88+.2*R.random()
+        w0=.008+.005*R.random();br_=.88+.18*R.random()
         for i,q in enumerate(pts):
             t=i/segs;tg=pts[min(i+1,segs)]-pts[max(i-1,0)];tg/=np.linalg.norm(tg)+1e-9
             cp,_,tid=PQ.on_surface([q]);nn=head.face_normals[tid[0]]
             side=np.cross(tg,nn);side/=np.linalg.norm(side)+1e-9
-            w=w0*(1-.6*t)
+            w=w0*(1-.55*t)
             for sgn in(-1,1):
-                pos.append(q+side*w*sgn);uv.append([(sgn+1)/2*.25+(k%4)*.25,t]);nrm.append(nn);cols.append(br_*(.75+.25*t))
+                pos.append(q+side*w*sgn);uv.append([(sgn+1)/2*.25+(k%4)*.25,t]);nrm.append(nn);cols.append(br_*(.7+.3*t))
         for i in range(segs):
             a=base+2*i;tri+=[(a,a+1,a+2),(a+1,a+3,a+2)]
         base+=2*(segs+1)
     nrm=np.array(nrm);nrm/=np.linalg.norm(nrm,axis=1,keepdims=True)
     print('hair cards',N,'tris',len(tri))
     return {'src':np.zeros(len(pos),int),'pos':np.array(pos),'nrm':nrm,'uv':np.array(uv),'tri':np.array(tri),'col':np.array(cols)}
-hairc=make_hair_cards() if STYLE=='jp' else None
+hairc=None
 # shoes: the foot below the ankle, inflated, with a flat sole
 foot_f=[f for f in body_f if V[faces[f][0]][:,1].max()<ankY+.045]
 SOLE=.022
@@ -474,7 +489,15 @@ def bake(m,nr=40,dist=.22,k=1.0):
 import time;t0=time.time()
 def bake2(m,nr):
     a=bake(m,nr);b=bake({'pos':m['pos'],'nrm':-m['nrm']},nr);return np.maximum(a,b)
-AO={'body':bake(body),'jer':bake2(jer,24),'sho':bake2(sho,24),'hair':bake(hair,16),'shoe':bake({'pos':shoe['pos'],'nrm':shoe['nrm']},24)}
+def msmooth(m,a,it=6):
+    P=m['pos'];wk={};wid=np.array([wk.setdefault(tuple(np.round(q,5)),len(wk)) for q in P])
+    A=np.zeros(len(wk));C=np.zeros(len(wk));np.add.at(A,wid,a);np.add.at(C,wid,1);A/=C
+    e=np.concatenate([m['tri'][:,[0,1]],m['tri'][:,[1,2]],m['tri'][:,[2,0]]]);e=wid[e];e=e[e[:,0]!=e[:,1]]
+    for _ in range(it):
+        S=np.zeros(len(wk));K=np.zeros(len(wk));np.add.at(S,e[:,0],A[e[:,1]]);np.add.at(K,e[:,0],1);np.add.at(S,e[:,1],A[e[:,0]]);np.add.at(K,e[:,1],1)
+        A=.4*A+.6*S/np.maximum(K,1)
+    return A[wid]
+AO={'body':.3+.7*msmooth(body,bake(body)),'jer':bake2(jer,24),'sho':bake2(sho,24),'hair':bake(hair,16),'shoe':bake({'pos':shoe['pos'],'nrm':shoe['nrm']},24)}
 print('ao bake s',round(time.time()-t0,1),{k:(round(v.min(),2),round(v.mean(),2)) for k,v in AO.items()})
 def aocol(a,gamma=1.0):v=np.round(255*np.clip(a,0,1)**gamma).astype(np.uint8);return np.stack([v,v,v],1)
 
@@ -488,7 +511,11 @@ def mhclo(path):
         if a[0]=='obj_file':obj=a[1]
         if a[0]=='verts':
             i+=1
-            while i<len(L) and L[i][0][0].isdigit() and len(L[i]) in(1,9):refs.append(L[i]);i+=1
+            while i<len(L):
+                if L[i][0][0].isdigit() and len(L[i]) in(1,9):refs.append(L[i])
+                elif L[i][0] in('material','name','tag'):pass
+                else:break
+                i+=1
             continue
         i+=1
     return obj,refs,sc
@@ -522,7 +549,7 @@ def pack_rigid(m,bone,color=None):
     o=pack(m,color);del o['sk'];del o['sw'];o['rigid']=int(bone);return o
 
 # ---------- skin texture, painted in UV space ----------
-S=1024
+S=2048
 def uvpoly(fi,img_draw,fill):
     fv,ft=faces[fi];pts=[(VT[t][0]*S,(1-VT[t][1])*S) for t in ft];img_draw.polygon(pts,fill=fill)
 base=np.array([112,72,50],float) if STYLE!='jp' else np.array([204,160,132],float)
@@ -533,18 +560,31 @@ def mask(n):return np.array(Image.open(MP+'textures/mpfb_'+n+'.jpg').convert('L'
 lips=mask('lips');tex=tex*(1-lips[...,None]*.3)+lips[...,None]*(np.array([75,40,36]) if STYLE!='jp' else np.array([160,92,86]))*.3
 eyel=mask('eyelids');tex*=1-eyel[...,None]*.12
 nails=np.maximum(mask('fingernails'),mask('toenails'));tex=tex*(1-nails[...,None]*.55)+nails[...,None]*np.array([190,150,135])*.55
-# eyebrows: body faces just above each eye, on the front of the face
-br=Image.new('L',(S,S),0);bd=ImageDraw.Draw(br)
+# eyebrows: an analytic tapered, arched band evaluated on the 3D surface and splatted into UV space
+brA=np.zeros((S,S))
+def brow_d(p,e,sx):
+    d=p-e;out=d[:,0]*sx;t=np.clip((out+.013)/.047,0,1)
+    yc=.0135+.0075*np.sin(np.pi*np.clip(t*1.15,0,1))-.004*t*t
+    th=.0052*(1-.55*t)+.0009
+    v=np.clip(1-np.abs(d[:,1]-yc)/th,0,1)**.8
+    v*=np.clip((out+.015)/.006,0,1)*np.clip((.035-out)/.006,0,1)*(d[:,2]>-.014)
+    return v*(1-.35*t)
+G=np.array([(i/14,j/14) for i in range(15) for j in range(15) if i+j<=14])
 for side in('l','r'):
-    e=J[f'joint-{side}-eye']
+    e=J[f'joint-{side}-eye'];sx=np.sign(e[0])
     for fi in body_f:
-        c=V[faces[fi][0]].mean(0);d=c-e;sx=np.sign(e[0])
-        out=d[0]*sx
-        top=.014+.004*np.clip(out/.03,0,1)
-        if -.012<out<.03 and top<d[1]<top+.009-.004*np.clip(out/.03,0,1) and d[2]>-.012:uvpoly(fi,bd,255)
-br=np.array(br.filter(ImageFilter.GaussianBlur(1.2)),float)/255
+        fv,ft=faces[fi];P=V[fv]
+        if np.linalg.norm(P.mean(0)-e-np.array([0,.015,0]))>.06:continue
+        for k in range(1,len(fv)-1):
+            ii=[0,k,k+1];A=P[ii];T=np.array([VT[ft[q]] for q in ii])
+            w=np.stack([1-G[:,0]-G[:,1],G[:,0],G[:,1]],1);p=w@A;uv=w@T
+            v=brow_d(p,e,sx)
+            px=np.clip((uv[:,0]*S).astype(int),0,S-1);py=np.clip(((1-uv[:,1])*S).astype(int),0,S-1)
+            np.maximum.at(brA,(py,px),v)
+br=np.array(Image.fromarray((brA*255).astype(np.uint8)).filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(1.0)),float)/255
+hs=np.array(Image.fromarray((rng.random((S,S))*255).astype(np.uint8)).resize((S,S//6)).resize((S,S),Image.BICUBIC),float)/255
 streak=np.array(Image.fromarray((rng.random((S,S))*255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(.6)),float)/255
-bm=br*(.55+.45*streak);tex=tex*(1-bm[...,None]*.85)+bm[...,None]*np.array([28,20,16])*.85
+bm=np.clip(br*(.6+.6*hs),0,1);tex=tex*(1-bm[...,None]*.9)+bm[...,None]*np.array([30,22,18])*.9
 # stubble under the hair shell so the hairline and fade read as real hair
 hm=Image.new('L',(S,S),0);hd=ImageDraw.Draw(hm)
 for fi in hair_f:uvpoly(fi,hd,int(255*hdens(V[faces[fi][0]]).mean()))
@@ -572,7 +612,51 @@ fabimg=Image.fromarray(fab.clip(0,255).astype(np.uint8)).convert('RGB')
 dens=hdens(hair['pos'])
 hcol=np.concatenate([aocol(AO['hair']),np.round(255*np.clip(dens,0,1)).astype(np.uint8)[:,None]],1)
 scol=(col*AO['shoe'][:,None]**1.2).round().astype(np.uint8)
-out={'bones':bones,'meshes':{'body':pack(body,aocol(AO['body'])),'jersey':pack(jer,aocol(AO['jer'])),'shorts':pack(sho,aocol(AO['sho'])),'hair':pack(hair,hcol),'shoes':pack(shoe,scol),'eyes':pack_rigid(eyes,headI),**({'hairc':pack_rigid(hairc,headI,aocol(np.clip(hairc['col'],0,1)))} if hairc is not None else {})},
+# ---------- hair: MakeHuman CC0 hair proxies (mesh + alpha texture), fitted with their mhclo ----------
+HA=H+'mhassets/sim/characters/visuals/make_human/items/hair/'
+def fit_proxy(dirn,name):
+    obj,refs,sc=mhclo(dirn+name+'.mhclo')
+    scale=[abs(V[sc[a_][0]][k]-V[sc[a_][1]][k])/(sc[a_][2]*.1) if a_ in sc else None for k,a_ in enumerate('xyz')];_m=np.mean([x for x in scale if x]);scale=[x or _m for x in scale]
+    ep=[]
+    for r in refs:
+        if len(r)==1:ep.append(V[int(r[0])])
+        else:
+            i3=[int(x) for x in r[:3]];w3=[float(x) for x in r[3:6]];o=np.array([float(x) for x in r[6:9]])*.1*np.array(scale)
+            ep.append(sum(w*V[i] for i,w in zip(i3,w3))+o)
+    ep=np.array(ep);evt=[];ef=[]
+    for l in open(dirn+obj):
+        if l.startswith('vt '):evt.append([float(x) for x in l.split()[1:3]])
+        elif l.startswith('f '):ef.append([tuple(int(y)-1 for y in t.split('/')[:2]) for t in l.split()[1:]])
+    key={};pos=[];uv=[];tri=[]
+    for f in ef:
+        ids=[]
+        for v,t in f:
+            if (v,t) not in key:key[(v,t)]=len(pos);pos.append(ep[v]);uv.append(evt[t])
+            ids.append(key[(v,t)])
+        for i in range(1,len(ids)-1):tri.append((ids[0],ids[i],ids[i+1]))
+    pos=np.array(pos);tri=np.array(tri)
+    import trimesh
+    tmh=trimesh.Trimesh(pos,tri,process=False);nrm=np.array(tmh.vertex_normals)
+    # point normals away from the head centre (cards are double sided)
+    hcn=np.array([0,eY+.04,eZ-.09]);flip=np.sum(nrm*(pos-hcn),1)<0;nrm[flip]*=-1
+    headF=[f for f in body_f if V[faces[f][0]][:,1].min()>eY-.25]
+    tr=[]
+    for f in headF:
+        fv=faces[f][0]
+        for i in range(1,len(fv)-1):tr.append((fv[0],fv[i],fv[i+1]))
+    hm=trimesh.Trimesh(V,np.array(tr),process=False)
+    _,d,_=trimesh.proximity.closest_point(hm,pos)
+    m={'src':np.zeros(len(pos),int),'pos':pos,'nrm':nrm,'uv':np.array(uv),'tri':tri}
+    sh=np.clip(d/.025,0,1);c=np.round(255*(.55+.45*sh)).astype(np.uint8)
+    pk=pack_rigid(m,headI,np.stack([c,c,c],1))
+    pk['hw']=base64.b64encode(np.round(255*np.clip((d-.004)/.06,0,1)).astype(np.uint8).tobytes()).decode()
+    im=Image.open(dirn+name+'_diffuse.png').convert('RGBA').resize((1024,1024),Image.LANCZOS)
+    b=io.BytesIO();im.save(b,'WEBP',quality=88);pk['tex']='data:image/webp;base64,'+base64.b64encode(b.getvalue()).decode()
+    print('hair proxy',name,len(pos),'verts',len(tri),'tris','tex KB',len(b.getvalue())//1024)
+    return pk
+HAIRS=[h for h in os.environ.get('HAIRS','short02').split(',') if h]
+hprox={'hp_'+h:fit_proxy(HA+h+'/',h) for h in HAIRS}
+out={'bones':bones,'meshes':{'body':pack(body,aocol(AO['body'])),'jersey':pack(jer,aocol(AO['jer'])),'shorts':pack(sho,aocol(AO['sho'])),'hair':pack(hair,hcol),'shoes':pack(shoe,scol),'eyes':pack_rigid(eyes,headI),**hprox},
      'tex':{'skin':uri(img,80),'eye':uri(eyeimg,80),'fab':uri(fabimg,70)},
      'info':{'chestY':float(chestY),'eY':float(eY),'shX':float(shX),'shY':float(shY),'neckY':float(neckY),'pelY':float(pelY),'ankY':float(ankY),'sole':SOLE}}
 s=json.dumps(out,separators=(',',':'))
