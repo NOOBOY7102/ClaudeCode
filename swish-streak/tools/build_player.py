@@ -650,6 +650,26 @@ def fit_proxy(dirn,name):
             i3=[int(x) for x in r[:3]];w3=[float(x) for x in r[3:6]];o=np.array([float(x) for x in r[6:9]])*.1*np.array(scale)
             ep.append(sum(w*V[i] for i,w in zip(i3,w3))+o)
     ep=np.array(ep);evt=[];ef=[]
+    if os.environ.get('FRINGE','1')=='1':
+        import trimesh
+        eZ_=J['joint-l-eye'][2]
+        hf=[f for f in body_f if V[faces[f][0]][:,1].min()>eY-.25]
+        tr=[]
+        for f in hf:
+            fv=faces[f][0]
+            for i in range(1,len(fv)-1):tr.append((fv[0],fv[i],fv[i+1]))
+        hm_=trimesh.Trimesh(V,np.array(tr),process=False)
+        cpt=np.array([0,eY+.03,eZ_-.09])
+        # volume: push everything a little away from the head centre
+        dv=ep-cpt;vk=np.clip((ep[:,1]-(eY+.05))/.06,0,1)-.5*np.clip((eY+.04-ep[:,1])/.05,0,1)*(np.abs(ep[:,0])>.06);ep=ep+dv/np.linalg.norm(dv,axis=1,keepdims=True)*float(os.environ.get('HVOL','.012'))*vk[:,None]
+        # fringe: front strands fall to the brows
+        fz=np.clip((ep[:,2]-(eZ_-.07))/.05,0,1);fy=np.clip((eY+.17-ep[:,1])/.08,0,1)
+        xs=ep[:,0];jag=.45+.55*np.abs(np.sin(xs*190+.7))**.7*(0.85+.15*np.sin(xs*411))
+        drop=float(os.environ.get('HDROP','.042'))*fz*fy**1.3*jag*(1-.45*np.clip(np.abs(xs)/.075,0,1))
+        ep[:,1]-=drop;ep[:,2]+=drop*.3
+        lo=eY+.02+.01*np.clip(np.abs(xs)/.05,0,1);m_=ep[:,2]>eZ_-.03;ep[m_,1]=np.maximum(ep[m_,1],lo[m_]-.004*np.abs(np.sin(xs[m_]*140)))
+        cp,dd,tid=trimesh.proximity.closest_point(hm_,ep);nn=hm_.face_normals[tid];sd=np.einsum('ij,ij->i',ep-cp,nn)
+        ep=ep+nn*np.clip(.004-sd,0,None)[:,None]
     for l in open(dirn+obj):
         if l.startswith('vt '):evt.append([float(x) for x in l.split()[1:3]])
         elif l.startswith('f '):ef.append([tuple(int(y)-1 for y in t.split('/')[:2]) for t in l.split()[1:]])
@@ -677,6 +697,13 @@ def fit_proxy(dirn,name):
     pk=pack_rigid(m,headI,np.stack([c,c,c],1))
     pk['hw']=base64.b64encode(np.round(255*np.clip((d-.004)/.06,0,1)).astype(np.uint8).tobytes()).decode()
     im=Image.open(dirn+name+'_diffuse.png').convert('RGBA').resize((1024,1024),Image.LANCZOS)
+    ar=np.array(im,float);al=ar[...,3:]/255.
+    # bleed: fill the colour of transparent texels with the surrounding hair colour (no light fringes when blended)
+    from PIL import ImageFilter as _IF
+    num=np.array(Image.fromarray((ar[...,:3]*al).astype(np.uint8)).filter(_IF.GaussianBlur(6)),float);den=np.array(Image.fromarray((al[...,0]*255).astype(np.uint8)).filter(_IF.GaussianBlur(6)),float)[...,None]/255.
+    fill=num/np.maximum(den,1e-3);med=np.median(ar[...,:3][al[...,0]>.8],0)
+    fill=np.where(den>.02,fill,med);ar[...,:3]=ar[...,:3]*al+fill*(1-al)
+    im=Image.fromarray(ar.clip(0,255).astype(np.uint8),'RGBA')
     b=io.BytesIO();im.save(b,'WEBP',quality=88);pk['tex']='data:image/webp;base64,'+base64.b64encode(b.getvalue()).decode()
     print('hair proxy',name,len(pos),'verts',len(tri),'tris','tex KB',len(b.getvalue())//1024)
     return pk
