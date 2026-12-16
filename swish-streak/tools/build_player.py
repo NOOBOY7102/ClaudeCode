@@ -26,7 +26,7 @@ def target(path,w):
         if l[0]=='#' or not l.strip():continue
         a=l.split();V[int(a[0])]+=w*np.array([float(a[1]),float(a[2]),float(a[3])])
 T=MH+'targets/macrodetails/'
-mus={'averagemuscle':.45,'maxmuscle':.55};wt={'averageweight':.85,'minweight':.15}
+mus={'averagemuscle':.2,'maxmuscle':.8};wt={'averageweight':.8,'minweight':.2}
 for m,a in mus.items():
     for w,b in wt.items():
         target(T+f'universal-male-young-{m}-{w}.target',a*b)
@@ -292,7 +292,7 @@ def drape(m,iters=25,ymin=-1e9,cz=0.0,ymax=1e9):
     m['pos']=U[wid]
     return m
 
-def hang(m,y0,flare=.05,nb=72,cz=0.0):
+def hang(m,y0,flare=.05,nb=72,cz=0.0,ymin=-9):
     """below y0 the cloth falls straight from the widest ring above (no waist hugging)"""
     P=m['pos'].copy();th=np.arctan2(P[:,2]-cz,P[:,0]);r=np.hypot(P[:,0],P[:,2]-cz);bi=((th+np.pi)/(2*np.pi)*nb).astype(int)%nb
     ring=np.zeros(nb);sel=(P[:,1]>y0-.03)&(P[:,1]<y0+.03)
@@ -303,6 +303,7 @@ def hang(m,y0,flare=.05,nb=72,cz=0.0):
     lo=P[:,1]<y0;tt=np.clip((y0-P[:,1])/.35,0,1)
     want=ring[bi]*(.97+flare*tt)
     r2=np.where(lo,np.maximum(r,want*(1-np.exp(-tt*8))+r*np.exp(-tt*8)),r)
+    r2=r+(r2-r)*np.clip((P[:,1]-ymin)/.16,0,1)
     P[:,0]=r2*np.cos(th);P[:,2]=cz+r2*np.sin(th);m['pos']=P;return m
 # jersey (tank top): torso of the tights helper, arm holes cut by arm weight and distance from the body axis
 chestY=J['joint-spine-1'][1]
@@ -317,15 +318,15 @@ def jersey_keep(p):
     d_neck=(yc-y)+ .6*max(0,x-.085)
     return np.clip(.5+60*min(d_arm,d_neck),0,1)
 # shorts: hips down to above the knee
-hemY=kneeY-.005
-shorts_f=[f for f in tights_f if fy(f)<pelY+.075 and fy(f)>hemY and farm(f)<.05]
+hemY=kneeY+.035
+shorts_f=[f for f in tights_f if fy(f)<pelY+.11 and fy(f)>hemY and farm(f)<.05]
 print('jersey faces',len(jersey_f),'shorts faces',len(shorts_f),'hair',len(hair_f))
-jer=build(jersey_f,subdiv=1,offset=lambda s,p:.016+.045*np.clip((chestY+.05-p[:,1])/(chestY-pelY),0,1)**1.1)
+jer=build(jersey_f,subdiv=1,offset=lambda s,p:.014+.04*np.clip((chestY+.05-p[:,1])/(chestY-pelY),0,1)**1.1*np.clip((p[:,1]-pelY-.03)/.1,0,1))
 jer_a=np.array([jersey_keep(sum(w*V[v] for v,w in ww)) for ww in jer['wts']])
 keep_t=[t for t in jer['tri'] if jer_a[t].max()>=.05];used=sorted({int(v) for t in keep_t for v in t});remap={v:i for i,v in enumerate(used)}
 jer={'src':jer['src'][used],'pos':jer['pos'][used],'nrm':jer['nrm'][used],'uv':jer['uv'][used],'wts':[jer['wts'][i] for i in used],'tri':np.array([[remap[int(v)] for v in t] for t in keep_t])};jer_a=jer_a[used]
 jer=drape(jer,iters=25,ymax=chestY+.02)
-jer=hang(jer,chestY-.02,flare=.06)
+jer=hang(jer,chestY-.02,flare=.0,ymin=pelY+.05)
 sho=drape(build(shorts_f,lambda s,p:.018+.06*np.clip((pelY-.03-p[:,1])/(pelY-hemY),0,1)**1.1,subdiv=1),iters=20,ymin=pelY-.12)
 # keep the jersey hem over the shorts: tuck nothing, just let it hang; shorts waistband sits above
 # short hair: a thin shell over the scalp of the body mesh (the helper hair is long hair)
@@ -497,7 +498,7 @@ def msmooth(m,a,it=6):
         S=np.zeros(len(wk));K=np.zeros(len(wk));np.add.at(S,e[:,0],A[e[:,1]]);np.add.at(K,e[:,0],1);np.add.at(S,e[:,1],A[e[:,0]]);np.add.at(K,e[:,1],1)
         A=.4*A+.6*S/np.maximum(K,1)
     return A[wid]
-AO={'body':.3+.7*msmooth(body,bake(body)),'jer':bake2(jer,24),'sho':bake2(sho,24),'hair':bake(hair,16),'shoe':bake({'pos':shoe['pos'],'nrm':shoe['nrm']},24)}
+AO={'body':.3+.7*msmooth(body,bake(body)),'jer':bake2(jer,24),'sho':np.where(sho['pos'][:,1]>pelY-.06,np.maximum(bake2(sho,24),.8),bake2(sho,24)),'hair':bake(hair,16),'shoe':bake({'pos':shoe['pos'],'nrm':shoe['nrm']},24)}
 print('ao bake s',round(time.time()-t0,1),{k:(round(v.min(),2),round(v.mean(),2)) for k,v in AO.items()})
 def aocol(a,gamma=1.0):v=np.round(255*np.clip(a,0,1)**gamma).astype(np.uint8);return np.stack([v,v,v],1)
 
@@ -658,6 +659,6 @@ HAIRS=[h for h in os.environ.get('HAIRS','short02').split(',') if h]
 hprox={'hp_'+h:fit_proxy(HA+h+'/',h) for h in HAIRS}
 out={'bones':bones,'meshes':{'body':pack(body,aocol(AO['body'])),'jersey':pack(jer,aocol(AO['jer'])),'shorts':pack(sho,aocol(AO['sho'])),'hair':pack(hair,hcol),'shoes':pack(shoe,scol),'eyes':pack_rigid(eyes,headI),**hprox},
      'tex':{'skin':uri(img,80),'eye':uri(eyeimg,80),'fab':uri(fabimg,70)},
-     'info':{'chestY':float(chestY),'eY':float(eY),'shX':float(shX),'shY':float(shY),'neckY':float(neckY),'pelY':float(pelY),'ankY':float(ankY),'sole':SOLE}}
+     'info':{'hemY':float(hemY),'chestY':float(chestY),'eY':float(eY),'shX':float(shX),'shY':float(shY),'neckY':float(neckY),'pelY':float(pelY),'ankY':float(ankY),'sole':SOLE}}
 s=json.dumps(out,separators=(',',':'))
 open(H+'mh/human.json','w').write(s);print('json KB',len(s)//1024)
