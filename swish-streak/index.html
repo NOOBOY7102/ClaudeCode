@@ -77,6 +77,7 @@ button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
       <div class="tools">
         <button class="ib" id="snd" aria-label="サウンド" aria-pressed="true"><svg class="on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg><svg class="off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 9l5 6M21 9l-5 6"/></svg></button>
         <button class="ib" id="view" aria-label="視点切替"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 8V5h3M21 8V5h-3M3 16v3h3M21 16v3h-3"/><circle cx="12" cy="12" r="3.2"/></svg></button>
+        <button class="ib" id="orb" aria-label="選手を見る（ドラッグで回転）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.8"/><path d="M19 3.5a9 9 0 0 1 2.5 3"/></svg></button>
         <button class="ib" id="rst" aria-label="最初から"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v5h5"/></svg></button>
         <button class="ib" id="hlp" aria-label="遊び方"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/></svg></button>
       </div>
@@ -660,7 +661,14 @@ function kneeUp(){$('knee').classList.remove('on');if(leg!=='crouch')return;leg=
 function armDown(){if(state!=='ready'||arm!=='idle')return;au();arm='set';armS=0;$('arm').classList.add('on')}
 function armUp(){$('arm').classList.remove('on');if(arm!=='set'||!held)return;arm='ext';tRight=clock}
 const ptr=new Map();
-cv.addEventListener('pointerdown',e=>{if(state!=='ready')return;const side=e.clientX<cv.clientWidth/2?'L':'R';ptr.set(e.pointerId,{side,x0:e.clientX});cv.setPointerCapture(e.pointerId);side==='L'?kneeDown():armDown()});
+const opt=new Map();
+cv.addEventListener('wheel',e=>{if(!orb)return;e.preventDefault();orb.d=clamp(orb.d*Math.exp(e.deltaY*.0012),.6,6)},{passive:false});
+cv.addEventListener('pointerdown',e=>{if(orb){opt.set(e.pointerId,{x:e.clientX,y:e.clientY});cv.setPointerCapture(e.pointerId);return}},true);
+cv.addEventListener('pointermove',e=>{if(!orb||!opt.has(e.pointerId))return;const o=opt.get(e.pointerId);
+  if(opt.size>=2){const ps=[...opt.values()],a=Math.hypot(ps[0].x-ps[1].x,ps[0].y-ps[1].y);o.x=e.clientX;o.y=e.clientY;const ps2=[...opt.values()],b=Math.hypot(ps2[0].x-ps2[1].x,ps2[0].y-ps2[1].y);if(a>0&&b>0)orb.d=clamp(orb.d*a/b,.6,6);return}
+  orb.y-=(e.clientX-o.x)*.008;orb.p=clamp(orb.p+(e.clientY-o.y)*.006,-.5,1.2);o.x=e.clientX;o.y=e.clientY});
+const oup=e=>opt.delete(e.pointerId);cv.addEventListener('pointerup',oup);cv.addEventListener('pointercancel',oup);
+cv.addEventListener('pointerdown',e=>{if(orb||state!=='ready')return;const side=e.clientX<cv.clientWidth/2?'L':'R';ptr.set(e.pointerId,{side,x0:e.clientX});cv.setPointerCapture(e.pointerId);side==='L'?kneeDown():armDown()});
 cv.addEventListener('pointermove',e=>{const p=ptr.get(e.pointerId);if(p&&p.side==='R'&&arm==='set')yaw=clamp((e.clientX-p.x0)/cv.clientWidth*.16,-.1,.1)});
 const up=e=>{const p=ptr.get(e.pointerId);if(!p)return;ptr.delete(e.pointerId);p.side==='L'?kneeUp():armUp()};
 cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);cv.addEventListener('contextmenu',e=>e.preventDefault());
@@ -672,16 +680,21 @@ addEventListener('keydown',e=>{if(!$('over').hidden||e.repeat)return;
 addEventListener('keyup',e=>{if(e.code==='KeyF'||e.code==='Space'){keys.delete('L');kneeUp()}if(e.code==='KeyJ'){keys.delete('R');armUp()}});
 $('go').onclick=start;$('rst').onclick=()=>{if(state!=='menu')start()};
 $('view').onclick=()=>{view=(view+1)%2};
+$('orb').onclick=()=>{orb=orb?null:{y:.35,p:.05,d:1.3};$('orb').classList.toggle('on',!!orb);document.body.classList.toggle('orbit',!!orb)};
 $('hlp').onclick=()=>{if(state==='fly')return;$('intro').hidden=false;$('res').hidden=true;$('load').textContent=state==='menu'||state==='over'?'スタート':'最初から';$('copy').hidden=true;$('over').hidden=false;$('go').focus()};
 $('snd').onclick=()=>{sound=!sound;if(MST)MST.gain.value=sound?1:0;$('snd').setAttribute('aria-pressed',sound)};
 $('copy').onclick=async()=>{const t=`Swish Streak 3PT：${streak}本連続（${streak*3}点・スウィッシュ${swishes}本）`;try{await navigator.clipboard.writeText(t);$('copy').textContent='コピーしました'}catch(e){$('copy').textContent=t}};
 
 // ---------- camera ----------
-const camPos=V(),camTgt=V(),look=V();let camOv=null;
+const camPos=V(),camTgt=V(),look=V();let camOv=null,orb=null;
 function camGoal(){if(view===0){camPos.copy(F0).addScaledVector(f0,-2.9).addScaledVector(UP,2.1).addScaledVector(r0,.7);camTgt.copy(F0).addScaledVector(f0,4).addScaledVector(UP,1.42)}
   else{camPos.copy(F0).addScaledVector(r0,5.2).addScaledVector(f0,2.1).addScaledVector(UP,1.55);camTgt.copy(F0).addScaledVector(f0,2.9).addScaledVector(UP,1.65)}
   if(state==='fly'||state==='result'){const k=sm(0,1.2,shotT);camTgt.lerp(bp,.28*k);if(view===0)camPos.addScaledVector(UP,.35*k).addScaledVector(f0,-.3*k)}
-  if(camOv){camPos.copy(F0).addScaledVector(r0,camOv[0]).addScaledVector(UP,camOv[1]).addScaledVector(f0,camOv[2]);camTgt.copy(F0).addScaledVector(r0,camOv[3]).addScaledVector(UP,camOv[4]).addScaledVector(f0,camOv[5])}}
+  if(camOv){camPos.copy(F0).addScaledVector(r0,camOv[0]).addScaledVector(UP,camOv[1]).addScaledVector(f0,camOv[2]);camTgt.copy(F0).addScaledVector(r0,camOv[3]).addScaledVector(UP,camOv[4]).addScaledVector(f0,camOv[5])}
+  orbGoal()}
+function orbGoal(){if(!orb)return;const hd=WP[BX.Head],k=clamp((orb.d-.8)/3,0,1);
+  camTgt.set(hd.x,hd.y+.06-.75*k,hd.z);const cy=Math.cos(orb.p);
+  camPos.copy(camTgt).addScaledVector(pose.f,orb.d*cy*Math.cos(orb.y)).addScaledVector(pose.r,orb.d*cy*Math.sin(orb.y)).addScaledVector(UP,orb.d*Math.sin(orb.p))}
 function snapCam(){camGoal();cam.position.copy(camPos);look.copy(camTgt)}
 function resize(){const w=cv.clientWidth,h=cv.clientHeight;R.setSize(w,h,false);if(typeof comp!=='undefined'){comp.setPixelRatio(R.getPixelRatio());comp.setSize(w,h)}cam.aspect=w/h;cam.fov=w<h?clamp(2*Math.atan(Math.tan(23*Math.PI/180)/(w/h))*180/Math.PI,55,80):55;cam.updateProjectionMatrix()}
 // post: ground-truth ambient occlusion (contact shading in folds, under arms, where the ball meets the hand)
