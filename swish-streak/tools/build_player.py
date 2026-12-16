@@ -147,9 +147,9 @@ def jersey_keep(p):
 hemY=kneeY+.07
 shorts_f=[f for f in tights_f if fy(f)<pelY+.075 and fy(f)>hemY and farm(f)<.05]
 print('jersey faces',len(jersey_f),'shorts faces',len(shorts_f),'hair',len(hair_f))
-jer=build(jersey_f,subdiv=1,offset=lambda s,p:.009+.02*np.clip((chestY-p[:,1])/(chestY-pelY),0,1))
+jer=build(jersey_f,subdiv=0,offset=lambda s,p:.009+.02*np.clip((chestY-p[:,1])/(chestY-pelY),0,1))
 jer_a=np.array([jersey_keep(sum(w*V[v] for v,w in ww)) for ww in jer['wts']])
-keep_t=[t for t in jer['tri'] if jer_a[t].max()>=.5];used=sorted({int(v) for t in keep_t for v in t});remap={v:i for i,v in enumerate(used)}
+keep_t=[t for t in jer['tri'] if jer_a[t].max()>=.05];used=sorted({int(v) for t in keep_t for v in t});remap={v:i for i,v in enumerate(used)}
 jer={'src':jer['src'][used],'pos':jer['pos'][used],'nrm':jer['nrm'][used],'uv':jer['uv'][used],'wts':[jer['wts'][i] for i in used],'tri':np.array([[remap[int(v)] for v in t] for t in keep_t])};jer_a=jer_a[used]
 sho=build(shorts_f,lambda s,p:.014+.03*np.clip((pelY-.03-p[:,1])/(pelY-hemY),0,1)**1.2)
 # keep the jersey hem over the shorts: tuck nothing, just let it hang; shorts waistband sits above
@@ -303,6 +303,6 @@ fabimg=Image.fromarray(fab.clip(0,255).astype(np.uint8)).convert('RGB')
 
 out={'bones':bones,'meshes':{'body':pack(body),'jersey':pack(jer,np.stack([np.full(len(jer_a),255),np.full(len(jer_a),255),np.full(len(jer_a),255),jer_a*255],1)),'shorts':pack(sho),'hair':pack(hair),'shoes':pack(shoe,col),'eyes':pack_rigid(eyes,headI)},
      'tex':{'skin':uri(img,80),'eye':uri(eyeimg,80),'fab':uri(fabimg,70)},
-     'info':{'pelY':float(pelY),'ankY':float(ankY),'sole':SOLE}}
+     'info':{'shX':float(shX),'shY':float(shY),'neckY':float(neckY),'pelY':float(pelY),'ankY':float(ankY),'sole':SOLE}}
 s=json.dumps(out,separators=(',',':'))
 open(H+'mh/human.json','w').write(s);print('json KB',len(s)//1024)
