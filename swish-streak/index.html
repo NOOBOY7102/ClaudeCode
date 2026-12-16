@@ -382,11 +382,11 @@ HMAT.jersey.color.set(0x1e3550);HMAT.shorts.color.set(0x1e3550);
 const HOLD=0,SET=1,REL=2,FOLLOW=4;
 const BOFF=RB+.012,PALM=.055;
 // [r,u,f] relative to the pelvis, body facing the rim
-const SKB=[[.06,.31,.34],[.12,.86,.19],[.13,1.13,.30]];             // ball centre at phases 0..2
-const SKD=[[-.25,.5,.75],[0,.55,-.8],[0,.97,.18],[0,.25,.97],[0,-.85,.5]];       // finger direction
+const SKB=[[.04,.24,.30],[.06,.92,.19],[.10,1.17,.22]];             // ball centre at phases 0..2
+const SKD=[[-.25,.5,.75],[0,.55,-.8],[0,.97,.18],[0,.25,.97],[0,-.9,.4]];       // finger direction
 const SKN=[[-1,0,.05],[-.15,.85,.35],[0,.35,.92],[0,-.8,.55],[0,-.42,-.85]];     // palm normal
-const SKP=[[.6,-.8,-.3],[.15,-.6,.65],[.1,-.35,.85],[.1,-.3,.9],[.1,-.3,.9]];    // right elbow pole, relative to the shoulder
-const SKW3=[[.15,1.03,.27],[.17,.99,.36]];                                             // wrist at the end of the follow-through
+const SKP=[[.6,-.8,-.3],[.12,-.6,.7],[.08,-.3,.9],[.08,-.2,.95],[.08,-.2,.95]];    // right elbow pole, relative to the shoulder
+const SKW3=[[.14,1.11,.17],[.16,1.10,.17]];                                             // wrist at the end of the follow-through
 const ROLE={pel:V(),f:V(),r:V()};
 const toW=(a,out)=>out.copy(ROLE.pel).addScaledVector(ROLE.r,a[0]).addScaledVector(UP,a[1]).addScaledVector(ROLE.f,a[2]);
 const toD=(a,out)=>out.set(0,0,0).addScaledVector(ROLE.r,a[0]).addScaledVector(UP,a[1]).addScaledVector(ROLE.f,a[2]).normalize();
@@ -414,7 +414,7 @@ function setW(i,q){Wq[i].copy(q);const p=HU.bones[i].p;if(p>=0)WP[i].copy(RH[i])
 function swingFrom(i,d){const p=HU.bones[i].p;const cur=RD[i].clone().applyQuaternion(Wq[p]);qa.setFromUnitVectors(cur,d.clone().normalize());setW(i,qa.multiply(Wq[p]))}
 const MX=V(1,0,0),MYv=V(0,1,0),MZ=V(0,0,1),Fq=new THREE.Quaternion();
 const loc=(i,axis,ang)=>{const p=HU.bones[i].p;qa.setFromAxisAngle(axis,ang);setW(i,Wq[p].clone().multiply(qa))};
-const bodyP={twist:.15,lean:0,head:0,shrugR:0,shrugL:0};
+const bodyP={twist:.08,lean:0,head:0,shrugR:0,shrugL:0};
 function retarget(){const {f,r}=pose,u=UP;
   // facing: model +z -> f, +y -> up, -x -> r
   m3.makeBasis(V().copy(r).negate(),u,f);Fq.setFromRotationMatrix(m3);
@@ -476,7 +476,7 @@ function applyPose(){const {F,f,r}=pose,u=UP,air=pose.bodyY,ph=pose.frame,w=pose
     bodyP.shrugR*=1-e;bodyP.shrugL*=1-e}
   // legs
   const lift=air>0?air*.92:0,point=air>.02?.6:0;
-  for(const [s,sx,fx] of[['L',-.17,-.1],['R',.15,.13]]){
+  for(const [s,sx,fx] of[['L',-.15,-.04],['R',.14,.07]]){
     const toeDir=V().copy(f).addScaledVector(r,sx*.7).normalize();
     tgt['ank'+s].copy(F).addScaledVector(r,sx).addScaledVector(f,fx-.05).addScaledVector(u,SOLE+ANKY+lift);
     tgt['toe'+s].copy(tgt['ank'+s]).addScaledVector(toeDir,toeH*Math.cos(point)).addScaledVector(u,toeDY-toeH*Math.sin(point)*.9)}
@@ -512,7 +512,7 @@ function updatePlayer(dt){
   else pose.bend=lerp(pose.bend,.13*pose.drib,1-Math.exp(-dt*10));
   // the arms follow the recorded shot: hold -> set (right held) -> release and follow-through (right let go)
   if(arm==='set'){armS=Math.min(1,armS+dt/.3);pose.frame=lerp(HOLD,SET,sm(0,1,armS))}
-  else if(arm==='ext'){pose.frame=Math.min(FOLLOW,pose.frame+dt*(pose.frame<REL?6:pose.frame<3?9:5));if(held&&pose.frame>=REL)release(ballPos());if(pose.frame>=FOLLOW){arm='follow';follow=0}}
+  else if(arm==='ext'){pose.frame=Math.min(FOLLOW,pose.frame+dt*(pose.frame<REL?7:pose.frame<3?10:5));if(held&&pose.frame>=REL)release(ballPos());if(pose.frame>=FOLLOW){arm='follow';follow=0}}
   else if(arm==='follow'){follow+=dt;if(follow>1.1&&leg==='idle')arm='rest'}
   else if(arm==='rest'){pose.relax=Math.min(1,pose.relax+dt/.7)}
   else pose.frame=HOLD;
