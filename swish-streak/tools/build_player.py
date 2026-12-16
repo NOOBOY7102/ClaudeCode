@@ -47,12 +47,12 @@ if STYLE=='jp':
     import json as _j
     for f,w in _j.loads(_os.environ.get('FACEFIT','{}')).items():target(FT+f+'.target',w)
 BT=MR+'targets/'
-BODY={'torso/torso-muscle-dorsi-incr':.35,'torso/torso-muscle-pectoral-incr':.35,
+BODY={'torso/torso-muscle-dorsi-incr':.25,'torso/torso-muscle-pectoral-incr':.35,
  'measure/measure-waist-circ-decr':.35,'stomach/stomach-tone-incr':.4 if False else 0,'measure/measure-hips-circ-decr':.25,
- 'armslegs/l-upperarm-muscle-incr':.6,'armslegs/r-upperarm-muscle-incr':.6,'armslegs/l-upperarm-shoulder-muscle-incr':.3,'armslegs/r-upperarm-shoulder-muscle-incr':.3,
+ 'armslegs/l-upperarm-muscle-incr':.6,'armslegs/r-upperarm-muscle-incr':.6,'armslegs/l-upperarm-shoulder-muscle-incr':.5,'armslegs/r-upperarm-shoulder-muscle-incr':.5,
  'armslegs/l-lowerarm-muscle-incr':.5,'armslegs/r-lowerarm-muscle-incr':.5,'armslegs/l-lowerleg-muscle-incr':.6,'armslegs/r-lowerleg-muscle-incr':.6,
  'armslegs/l-upperleg-muscle-incr':.4,'armslegs/r-upperleg-muscle-incr':.4,'armslegs/upperlegs-height-incr':.25,'armslegs/lowerlegs-height-incr':.15,
- 'head/head-scale-vert-decr':.2,'neck/neck-scale-vert-incr':0,'measure/measure-neck-height-incr':.1,'neck/neck-scale-horiz-incr':.2,'torso/torso-vshape-incr':.45,'measure/measure-shoulder-dist-incr':.7,'head/head-scale-horiz-decr':.12,'head/head-scale-depth-decr':.15}
+ 'head/head-scale-vert-decr':.2,'neck/neck-scale-vert-incr':0,'measure/measure-neck-height-incr':.1,'neck/neck-scale-horiz-incr':.3,'torso/torso-vshape-incr':.3,'measure/measure-shoulder-dist-incr':.25,'head/head-scale-horiz-decr':.12,'head/head-scale-depth-decr':.15}
 BODY.update(json.loads(_os.environ.get('BODY','{}')))
 for f,w in BODY.items():
     if w:
