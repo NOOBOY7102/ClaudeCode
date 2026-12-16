@@ -46,6 +46,18 @@ if STYLE=='jp':
         except FileNotFoundError:print('missing',f)
     import json as _j
     for f,w in _j.loads(_os.environ.get('FACEFIT','{}')).items():target(FT+f+'.target',w)
+BT=MR+'targets/'
+BODY={'torso/torso-muscle-dorsi-incr':.35,'torso/torso-muscle-pectoral-incr':.35,
+ 'measure/measure-waist-circ-decr':.35,'stomach/stomach-tone-incr':.4 if False else 0,'measure/measure-hips-circ-decr':.25,
+ 'armslegs/l-upperarm-muscle-incr':.6,'armslegs/r-upperarm-muscle-incr':.6,'armslegs/l-upperarm-shoulder-muscle-incr':.3,'armslegs/r-upperarm-shoulder-muscle-incr':.3,
+ 'armslegs/l-lowerarm-muscle-incr':.5,'armslegs/r-lowerarm-muscle-incr':.5,'armslegs/l-lowerleg-muscle-incr':.6,'armslegs/r-lowerleg-muscle-incr':.6,
+ 'armslegs/l-upperleg-muscle-incr':.4,'armslegs/r-upperleg-muscle-incr':.4,'armslegs/upperlegs-height-incr':.25,'armslegs/lowerlegs-height-incr':.15,
+ 'head/head-scale-vert-decr':.2,'neck/neck-scale-vert-incr':0,'measure/measure-neck-height-incr':.1,'neck/neck-scale-horiz-incr':.2,'torso/torso-vshape-incr':.45,'measure/measure-shoulder-dist-incr':.7,'head/head-scale-horiz-decr':.12,'head/head-scale-depth-decr':.15}
+BODY.update(json.loads(_os.environ.get('BODY','{}')))
+for f,w in BODY.items():
+    if w:
+        try:target(BT+f+'.target',w)
+        except FileNotFoundError:print('missing',f)
 V*=.1  # decimeters -> meters
 VG=json.load(open(MP+'mesh_metadata/basemesh_vertex_groups.json'))
 def grp(n):
@@ -327,7 +339,7 @@ def jersey_keep(p):
     d_neck=(yc-y)+ .6*max(0,x-.085)
     return np.clip(.5+12*min(d_arm,d_neck),0,1)
 # shorts: hips down to above the knee
-hemY=kneeY+.035
+hemY=kneeY+.11
 shorts_f=[f for f in tights_f if fy(f)<pelY+.11 and fy(f)>hemY and farm(f)<.05]
 print('jersey faces',len(jersey_f),'shorts faces',len(shorts_f),'hair',len(hair_f))
 jer=build(jersey_f,subdiv=1,offset=lambda s,p:.014+.04*np.clip((chestY+.05-p[:,1])/(chestY-pelY),0,1)**1.1*np.clip((p[:,1]-pelY-.03)/.1,0,1))
@@ -336,7 +348,7 @@ keep_t=[t for t in jer['tri'] if jer_a[t].max()>=.05];used=sorted({int(v) for t 
 jer={'src':jer['src'][used],'pos':jer['pos'][used],'nrm':jer['nrm'][used],'uv':jer['uv'][used],'wts':[jer['wts'][i] for i in used],'tri':np.array([[remap[int(v)] for v in t] for t in keep_t])};jer_a=jer_a[used]
 jer=drape(jer,iters=25,ymax=chestY+.02)
 jer=hang(jer,chestY-.02,flare=.0,ymin=pelY+.05)
-sho=drape(build(shorts_f,lambda s,p:.018+.06*np.clip((pelY-.03-p[:,1])/(pelY-hemY),0,1)**1.1,subdiv=1),iters=20,ymin=pelY-.12)
+sho=drape(build(shorts_f,lambda s,p:.016+.045*np.clip((pelY-.03-p[:,1])/(pelY-hemY),0,1)**1.1,subdiv=1),iters=20,ymin=pelY-.12)
 # keep the jersey hem over the shorts: tuck nothing, just let it hang; shorts waistband sits above
 # short hair: a thin shell over the scalp of the body mesh (the helper hair is long hair)
 eY=J['joint-l-eye'][1];eZ=J['joint-l-eye'][2];hc=J['joint-head']
