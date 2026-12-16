@@ -32,7 +32,17 @@ for m,a in mus.items():
         target(T+f'universal-male-young-{m}-{w}.target',a*b)
         target(T+f'height/male-young-{m}-{w}-maxheight.target',a*b*HF)
         target(T+f'proportions/male-young-{m}-{w}-idealproportions.target',a*b*1.0)
-for r,w in {'african':.55,'caucasian':.25,'asian':.2}.items():target(T+f'{r}-male-young.target',w)
+import os as _os
+STYLE=_os.environ.get('STYLE','jp')
+RACE={'african':.55,'caucasian':.25,'asian':.2} if STYLE!='jp' else {'asian':.82,'caucasian':.18,'african':0}
+for r,w in RACE.items():target(T+f'{r}-male-young.target',w)
+if STYLE=='jp':
+    FT=MR+'targets/'
+    for f,w in [('head/head-oval',.35),('head/head-scale-horiz-decr',.15),('chin/chin-prominent-incr',.35),('chin/chin-width-decr',.15),('chin/chin-height-incr',.15),
+                ('cheek/l-cheek-bones-incr',.3),('cheek/r-cheek-bones-incr',.3),('cheek/l-cheek-volume-decr',.35),('cheek/r-cheek-volume-decr',.35),
+                ('eyebrows/eyebrows-trans-down',.25),('eyebrows/eyebrows-angle-up',.2),('neck/neck-scale-horiz-incr',.25)]:
+        try:target(FT+f+'.target',w)
+        except FileNotFoundError:print('missing',f)
 V*=.1  # decimeters -> meters
 VG=json.load(open(MP+'mesh_metadata/basemesh_vertex_groups.json'))
 def grp(n):
@@ -314,6 +324,71 @@ def scalp(fi):
     return c[1]>eY-.005 or c[2]<eZ-.1
 hair_f=[f for f in body_f if V[faces[f][0]][:,1].min()>1.5 and scalp(f)]
 hair=build(hair_f,lambda s,p:np.full(len(p),.0028),subdiv=1)
+
+# ---------- hair: strand cards grown over the scalp (medium layered cut, fringe to the brows) ----------
+def make_hair_cards(N=2600,seed=3):
+    import trimesh
+    R=np.random.default_rng(seed)
+    headF=[f for f in body_f if V[faces[f][0]][:,1].min()>eY-.16]
+    tris=[];
+    for f in headF:
+        fv=faces[f][0]
+        for i in range(1,len(fv)-1):tris.append((fv[0],fv[i],fv[i+1]))
+    head=trimesh.Trimesh(V,np.array(tris),process=False)
+    sc=[];
+    for f in hair_f:
+        fv=faces[f][0]
+        for i in range(1,len(fv)-1):sc.append((fv[0],fv[i],fv[i+1]))
+    scalpM=trimesh.Trimesh(V,np.array(sc),process=False)
+    roots,fi=trimesh.sample.sample_surface_even(scalpM,N*2,radius=None,seed=seed)
+    roots=roots[:N];fi=fi[:N];rn=scalpM.face_normals[fi]
+    hc=J['joint-head'].copy();crown=np.array([0,eY+.115,eZ-.075])   # whorl at the back of the crown
+    part=np.array([.025,eY+.12,eZ-.0])                               # side part line (player's left)
+    PQ=trimesh.proximity.ProximityQuery(head)
+    pos=[];uv=[];tri=[];nrm=[];base=0
+    for k in range(N):
+        p=roots[k].copy();n=rn[k]
+        front=p[2]>eZ-.05;top=p[1]>eY+.085
+        # combing direction: away from the crown, fringe falls forward-down, sides down over the ears
+        d=p-crown;d[1]*=.35
+        if front:
+            sx=np.sign(p[0]-part[0]) or 1.;d=np.array([sx*(.6+8*abs(p[0]-part[0])),-.3,.8])
+        d=d-n*np.dot(d,n);d/=np.linalg.norm(d)+1e-9
+        side_=(abs(p[0])>.055 and not top) or (p[2]<eZ-.06 and p[1]<eY+.075)
+        L=(.08 if top else (.045 if side_ else .06))*(0.75+0.5*R.random())
+        if front:L=.07*(0.7+0.5*R.random())
+        if p[2]<eZ-.11 and p[1]<eY+.03:L*=.6     # tidy nape
+        lay=(.003+.006*R.random()) if side_ else (.004+.013*R.random()**.7)
+        segs=8;pts=[p+n*.0015];dirv=d.copy()
+        for i in range(segs):
+            t=(i+1)/segs
+            g=np.array([0,-1.,0])*(.15+1.3*t*t)
+            dirv=dirv+g*.35;dirv/=np.linalg.norm(dirv)
+            q=pts[-1]+dirv*L/segs
+            # keep outside the head by the layer thickness
+            cp,dist,tid=PQ.on_surface([q]);cp=cp[0];nn=head.face_normals[tid[0]]
+            sd=np.dot(q-cp,nn)
+            want=lay*(0.4+0.6*min(1,t*2.5))
+            if sd<want:q=q+nn*(want-sd)
+            # fringe stops at the brow line
+            if front and q[1]<eY+.022:q[1]=eY+.022+(q[1]-(eY+.022))*.15
+            pts.append(q)
+        pts=np.array(pts)
+        w0=.007+.004*R.random()
+        for i,q in enumerate(pts):
+            t=i/segs;tg=pts[min(i+1,segs)]-pts[max(i-1,0)];tg/=np.linalg.norm(tg)+1e-9
+            cp,_,tid=PQ.on_surface([q]);nn=head.face_normals[tid[0]]
+            side=np.cross(tg,nn);side/=np.linalg.norm(side)+1e-9
+            w=w0*(1-.85*t)
+            for sgn in(-1,1):
+                pos.append(q+side*w*sgn);uv.append([(sgn+1)/2*.25+(k%4)*.25,t]);nrm.append(nn*.8+side*sgn*.2)
+        for i in range(segs):
+            a=base+2*i;tri+=[(a,a+1,a+2),(a+1,a+3,a+2)]
+        base+=2*(segs+1)
+    nrm=np.array(nrm);nrm/=np.linalg.norm(nrm,axis=1,keepdims=True)
+    print('hair cards',N,'tris',len(tri))
+    return {'src':np.zeros(len(pos),int),'pos':np.array(pos),'nrm':nrm,'uv':np.array(uv),'tri':np.array(tri)}
+hairc=make_hair_cards() if STYLE=='jp' else None
 # shoes: the foot below the ankle, inflated, with a flat sole
 foot_f=[f for f in body_f if V[faces[f][0]][:,1].max()<ankY+.045]
 SOLE=.022
@@ -436,20 +511,18 @@ eyes={'src':np.full(len(pos),int(grp('helper-l-eye')[0])),'pos':pos,'nrm':nrm,'u
 # eye vertices follow the head only
 headI=BI['Head']
 def pack_rigid(m,bone):
-    o=pack(m);n=m['pos'].shape[0]
-    o['sk']=base64.b64encode(np.tile(np.array([bone,0,0,0],np.uint8),(n,1)).tobytes()).decode()
-    o['sw']=base64.b64encode(np.tile(np.array([255,0,0,0],np.uint8),(n,1)).tobytes()).decode();return o
+    o=pack(m);del o['sk'];del o['sw'];o['rigid']=int(bone);return o
 
 # ---------- skin texture, painted in UV space ----------
 S=1024
 def uvpoly(fi,img_draw,fill):
     fv,ft=faces[fi];pts=[(VT[t][0]*S,(1-VT[t][1])*S) for t in ft];img_draw.polygon(pts,fill=fill)
-base=np.array([112,72,50],float)  # medium-dark brown skin
+base=np.array([112,72,50],float) if STYLE!='jp' else np.array([204,160,132],float)
 noise=rng.normal(0,1,(S//8,S//8));noise=np.array(Image.fromarray(((noise*20)+128).clip(0,255).astype(np.uint8)).resize((S,S),Image.BICUBIC),float)/128-1
 fine=rng.normal(0,1,(S,S))*.5
 tex=np.ones((S,S,3))*base;tex*=(1+.05*noise[...,None]+.015*fine[...,None])
 def mask(n):return np.array(Image.open(MP+'textures/mpfb_'+n+'.jpg').convert('L').resize((S,S),Image.BILINEAR),float)/255
-lips=mask('lips');tex=tex*(1-lips[...,None]*.25)+lips[...,None]*np.array([75,40,36])*.25
+lips=mask('lips');tex=tex*(1-lips[...,None]*.3)+lips[...,None]*(np.array([75,40,36]) if STYLE!='jp' else np.array([160,92,86]))*.3
 eyel=mask('eyelids');tex*=1-eyel[...,None]*.12
 nails=np.maximum(mask('fingernails'),mask('toenails'));tex=tex*(1-nails[...,None]*.55)+nails[...,None]*np.array([190,150,135])*.55
 # eyebrows: body faces just above each eye, on the front of the face
@@ -504,7 +577,7 @@ side=np.clip((hp_[:,1]-(eY+.005))/.06,0,1)
 dens*=np.where(np.abs(hp_[:,0])>.045,.35+.65*side,1)*np.where(hp_[:,2]<eZ-.11,.35+.65*side,1)
 hcol=np.concatenate([aocol(AO['hair']),np.round(255*np.clip(dens,0,1)).astype(np.uint8)[:,None]],1)
 scol=(col*AO['shoe'][:,None]**1.2).round().astype(np.uint8)
-out={'bones':bones,'meshes':{'body':pack(body,aocol(AO['body'])),'jersey':pack(jer,aocol(AO['jer'])),'shorts':pack(sho,aocol(AO['sho'])),'hair':pack(hair,hcol),'shoes':pack(shoe,scol),'eyes':pack_rigid(eyes,headI)},
+out={'bones':bones,'meshes':{'body':pack(body,aocol(AO['body'])),'jersey':pack(jer,aocol(AO['jer'])),'shorts':pack(sho,aocol(AO['sho'])),'hair':pack(hair,hcol),'shoes':pack(shoe,scol),'eyes':pack_rigid(eyes,headI),**({'hairc':pack_rigid(hairc,headI)} if hairc is not None else {})},
      'tex':{'skin':uri(img,80),'eye':uri(eyeimg,80),'fab':uri(fabimg,70)},
      'info':{'chestY':float(chestY),'eY':float(eY),'shX':float(shX),'shY':float(shY),'neckY':float(neckY),'pelY':float(pelY),'ankY':float(ankY),'sole':SOLE}}
 s=json.dumps(out,separators=(',',':'))
