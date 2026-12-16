@@ -34,16 +34,18 @@ for m,a in mus.items():
         target(T+f'proportions/male-young-{m}-{w}-idealproportions.target',a*b*1.0)
 import os as _os
 STYLE=_os.environ.get('STYLE','jp')
-RACE={'african':.55,'caucasian':.25,'asian':.2} if STYLE!='jp' else {'asian':.82,'caucasian':.18,'african':0}
+RACE={'african':.55,'caucasian':.25,'asian':.2} if STYLE!='jp' else {'asian':.68,'caucasian':.32,'african':0}
 for r,w in RACE.items():target(T+f'{r}-male-young.target',w)
 if STYLE=='jp':
     FT=MR+'targets/'
     for f,w in [('head/head-oval',.45),('head/head-scale-horiz-decr',.28),('chin/chin-prominent-incr',.35),('chin/chin-width-decr',.45),('chin/chin-height-incr',.15),('chin/chin-bones-decr',.35),
                 ('cheek/l-cheek-bones-incr',.3),('cheek/r-cheek-bones-incr',.3),('cheek/l-cheek-volume-decr',.6),('cheek/r-cheek-volume-decr',.6),
                 ('nose/nose-scale-horiz-decr',.3),('nose/nose-flaring-decr',.35),('nose/nose-point-width-decr',.3),('mouth/mouth-lowerlip-volume-decr',.25),('mouth/mouth-upperlip-volume-decr',.15),
-                ('eyebrows/eyebrows-trans-down',.25),('eyebrows/eyebrows-angle-up',.2),('neck/neck-scale-horiz-incr',.25)]:
+                ('eyebrows/eyebrows-trans-down',.3),('head/head-fat-decr',.6),('head/head-invertedtriangular',.25),('forehead/forehead-temple-decr',.3),('eyes/l-eye-scale-incr',.2),('eyes/r-eye-scale-incr',.2),('eyes/l-eye-height2-incr',.25),('eyes/r-eye-height2-incr',.25),('eyes/l-eye-epicanthus-out',.25),('eyes/r-eye-epicanthus-out',.25),('eyes/l-eye-corner1-down',.15),('eyes/r-eye-corner1-down',.15),('eyes/l-eye-bag-decr',.4),('eyes/r-eye-bag-decr',.4),('eyebrows/eyebrows-angle-up',.2),('neck/neck-scale-horiz-incr',.25)]:
         try:target(FT+f+'.target',w)
         except FileNotFoundError:print('missing',f)
+    import json as _j
+    for f,w in _j.loads(_os.environ.get('FACEFIT','{}')).items():target(FT+f+'.target',w)
 V*=.1  # decimeters -> meters
 VG=json.load(open(MP+'mesh_metadata/basemesh_vertex_groups.json'))
 def grp(n):
@@ -316,7 +318,7 @@ def jersey_keep(p):
     front=np.clip((z-.0)/.08,0,1)
     yc=neckY-.035-.075*front*np.exp(-(x/.075)**2)-.02*(x/.09)**2*0
     d_neck=(yc-y)+ .6*max(0,x-.085)
-    return np.clip(.5+60*min(d_arm,d_neck),0,1)
+    return np.clip(.5+12*min(d_arm,d_neck),0,1)
 # shorts: hips down to above the knee
 hemY=kneeY+.035
 shorts_f=[f for f in tights_f if fy(f)<pelY+.11 and fy(f)>hemY and farm(f)<.05]
@@ -565,8 +567,8 @@ nails=np.maximum(mask('fingernails'),mask('toenails'));tex=tex*(1-nails[...,None
 brA=np.zeros((S,S))
 def brow_d(p,e,sx):
     d=p-e;out=d[:,0]*sx;t=np.clip((out+.013)/.047,0,1)
-    yc=.0135+.0075*np.sin(np.pi*np.clip(t*1.15,0,1))-.004*t*t
-    th=.0052*(1-.55*t)+.0009
+    yc=.0145+.0035*np.sin(np.pi*np.clip(t*1.1,0,1))-.003*t*t
+    th=.0068*(1-.45*t)+.001
     v=np.clip(1-np.abs(d[:,1]-yc)/th,0,1)**.8
     v*=np.clip((out+.015)/.006,0,1)*np.clip((.035-out)/.006,0,1)*(d[:,2]>-.014)
     return v*(1-.35*t)
@@ -604,6 +606,8 @@ def uri(im,q=82):
     b=io.BytesIO();im.save(b,'JPEG',quality=q);return 'data:image/jpeg;base64,'+base64.b64encode(b.getvalue()).decode()
 eyeimg=Image.open(MR+'eyes/materials/brown_eye.png').convert('RGB').resize((256,256),Image.LANCZOS)
 img.save(H+'mh/skin_preview.png')
+if os.environ.get('DUMP'):
+    import pickle;pickle.dump({'V':V,'faces':faces,'VT':VT,'fgroup':fgroup,'img':np.array(img),'eyeL':J['joint-l-eye'],'eyeR':J['joint-r-eye']},open(H+'fit/dump.pkl','wb'));print('dumped');sys.exit(0)
 # fabric texture for jersey/shorts (mesh knit), grey so the material colour tints it
 fab=np.array(Image.fromarray((rng.random((256,256))*255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(.7)),float)
 yy,xx=np.mgrid[0:256,0:256];fab=200+((fab-128)*.25)-18*((np.sin(xx*1.6)*np.sin(yy*1.6))>.4)
