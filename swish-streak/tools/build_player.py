@@ -38,9 +38,9 @@ RACE={'african':.55,'caucasian':.25,'asian':.2} if STYLE!='jp' else {'asian':.68
 for r,w in RACE.items():target(T+f'{r}-male-young.target',w)
 if STYLE=='jp':
     FT=MR+'targets/'
-    for f,w in [('head/head-oval',.45),('head/head-scale-horiz-decr',.28),('chin/chin-prominent-incr',.35),('chin/chin-width-decr',.45),('chin/chin-height-incr',.15),('chin/chin-bones-decr',.35),
+    for f,w in [('head/head-oval',.45),('head/head-scale-horiz-decr',.28),('chin/chin-width-decr',.4),('chin/chin-prognathism-decr',.2),('chin/chin-bones-decr',.35),
                 ('cheek/l-cheek-bones-incr',.3),('cheek/r-cheek-bones-incr',.3),('cheek/l-cheek-volume-decr',.6),('cheek/r-cheek-volume-decr',.6),
-                ('nose/nose-scale-horiz-decr',.3),('nose/nose-flaring-decr',.35),('nose/nose-point-width-decr',.3),('mouth/mouth-lowerlip-volume-decr',.25),('mouth/mouth-upperlip-volume-decr',.15),
+                ('nose/nose-scale-horiz-decr',.3),('nose/nose-scale-depth-incr',.3),('nose/nose-hump-decr',.3),('mouth/mouth-trans-backward',.35),('eyes/l-eye-trans-out',.2),('eyes/r-eye-trans-out',.2),('nose/nose-flaring-decr',.35),('nose/nose-point-width-decr',.3),('mouth/mouth-lowerlip-volume-decr',.25),('mouth/mouth-upperlip-volume-decr',.15),
                 ('eyebrows/eyebrows-trans-down',.3),('head/head-fat-decr',.6),('head/head-invertedtriangular',.25),('forehead/forehead-temple-decr',.3),('eyes/l-eye-scale-incr',.2),('eyes/r-eye-scale-incr',.2),('eyes/l-eye-height2-incr',.25),('eyes/r-eye-height2-incr',.25),('eyes/l-eye-epicanthus-out',.25),('eyes/r-eye-epicanthus-out',.25),('eyes/l-eye-corner1-down',.15),('eyes/r-eye-corner1-down',.15),('eyes/l-eye-bag-decr',.4),('eyes/r-eye-bag-decr',.4),('eyebrows/eyebrows-angle-up',.2),('neck/neck-scale-horiz-incr',.25)]:
         try:target(FT+f+'.target',w)
         except FileNotFoundError:print('missing',f)
@@ -163,65 +163,72 @@ def build(face_ids,offset=None,uvmode='obj',subdiv=0):
     if offset is not None:pos=pos+nrm*offset(src,pos)[:,None]
     return {'src':src,'pos':pos,'nrm':nrm,'uv':uv,'tri':np.array(tris),'wts':wts}
 
-def build_cc(face_ids,levels=1):
-    """Catmull-Clark subdivision (positions + skin weights as linear combos of base verts), UVs linear."""
-    # polys: list of corners, each corner = (posCombo dict, uv array)
+def _cc_step(polys,keepbnd):
+    # weld positions by combo key
+    def key(c):return tuple(sorted((k,round(w,9)) for k,w in c.items()))
+    pid={};pc=[]
+    fidx=[]
+    for q in polys:
+        ids=[]
+        for c,_uv in q:
+            k=key(c)
+            if k not in pid:pid[k]=len(pc);pc.append(c)
+            ids.append(pid[k])
+        fidx.append(ids)
+    def add(d,c,w):
+        for k,x in c.items():d[k]=d.get(k,0)+x*w
+    fp=[]
+    for ids in fidx:
+        d={};[add(d,pc[i],1/len(ids)) for i in ids];fp.append(d)
+    edges={}
+    for f,ids in enumerate(fidx):
+        n=len(ids)
+        for i in range(n):
+            e=tuple(sorted((ids[i],ids[(i+1)%n])));edges.setdefault(e,[]).append(f)
+    ep={}
+    vf=[[] for _ in pc];ve=[[] for _ in pc]
+    for e,fs in edges.items():
+        d={}
+        if len(fs)==2:
+            add(d,pc[e[0]],.25);add(d,pc[e[1]],.25);add(d,fp[fs[0]],.25);add(d,fp[fs[1]],.25)
+        else:
+            add(d,pc[e[0]],.5);add(d,pc[e[1]],.5)
+        ep[e]=d;ve[e[0]].append(e);ve[e[1]].append(e)
+    for f,ids in enumerate(fidx):
+        for i in ids:vf[i].append(f)
+    vp=[]
+    for i in range(len(pc)):
+        bnd=[e for e in ve[i] if len(edges[e])<2]
+        d={}
+        if bnd and keepbnd:
+            add(d,pc[i],1.)
+        elif bnd:
+            add(d,pc[i],.75)
+            for e in bnd[:2]:
+                o=e[1] if e[0]==i else e[0];add(d,pc[o],.125)
+        else:
+            n=len(ve[i])
+            for f in vf[i]:add(d,fp[f],1/n/len(vf[i]))
+            for e in ve[i]:add(d,pc[e[0]],1/n/len(ve[i]));add(d,pc[e[1]],1/n/len(ve[i]))
+            add(d,pc[i],(n-3)/n)
+        vp.append(d)
+    out=[]
+    for f,(q,ids) in enumerate(zip(polys,fidx)):
+        n=len(q);cuv=np.mean([u for _,u in q],0)
+        for i in range(n):
+            a=ids[i];b=ids[(i+1)%n];z=ids[i-1]
+            e1=tuple(sorted((a,b)));e0=tuple(sorted((z,a)))
+            out.append([(vp[a],q[i][1]),(ep[e1],(q[i][1]+q[(i+1)%n][1])/2),(fp[f],cuv),(ep[e0],(q[i][1]+q[i-1][1])/2)])
+    return [[({k:w for k,w in c.items() if abs(w)>1e-7},u) for c,u in qq] for qq in out]
+def build_cc(face_ids,levels=1,fine=None):
+    """Catmull-Clark subdivision (positions + skin weights as linear combos of base verts), UVs linear.
+    fine(p)->bool: polygons whose centre passes get one more level (boundary of that patch kept fixed: no cracks)."""
     polys=[[({v:1.0},VT[t] if t>=0 else np.zeros(2)) for v,t in zip(*faces[fi])] for fi in face_ids]
-    for _ in range(levels):
-        # weld positions by combo key
-        def key(c):return tuple(sorted((k,round(w,9)) for k,w in c.items()))
-        pid={};pc=[]
-        fidx=[]
-        for q in polys:
-            ids=[]
-            for c,_uv in q:
-                k=key(c)
-                if k not in pid:pid[k]=len(pc);pc.append(c)
-                ids.append(pid[k])
-            fidx.append(ids)
-        def add(d,c,w):
-            for k,x in c.items():d[k]=d.get(k,0)+x*w
-        fp=[]
-        for ids in fidx:
-            d={};[add(d,pc[i],1/len(ids)) for i in ids];fp.append(d)
-        edges={}
-        for f,ids in enumerate(fidx):
-            n=len(ids)
-            for i in range(n):
-                e=tuple(sorted((ids[i],ids[(i+1)%n])));edges.setdefault(e,[]).append(f)
-        ep={}
-        vf=[[] for _ in pc];ve=[[] for _ in pc]
-        for e,fs in edges.items():
-            d={}
-            if len(fs)==2:
-                add(d,pc[e[0]],.25);add(d,pc[e[1]],.25);add(d,fp[fs[0]],.25);add(d,fp[fs[1]],.25)
-            else:
-                add(d,pc[e[0]],.5);add(d,pc[e[1]],.5)
-            ep[e]=d;ve[e[0]].append(e);ve[e[1]].append(e)
-        for f,ids in enumerate(fidx):
-            for i in ids:vf[i].append(f)
-        vp=[]
-        for i in range(len(pc)):
-            bnd=[e for e in ve[i] if len(edges[e])<2]
-            d={}
-            if bnd:
-                add(d,pc[i],.75)
-                for e in bnd[:2]:
-                    o=e[1] if e[0]==i else e[0];add(d,pc[o],.125)
-            else:
-                n=len(ve[i])
-                for f in vf[i]:add(d,fp[f],1/n/len(vf[i]))
-                for e in ve[i]:add(d,pc[e[0]],1/n/len(ve[i]));add(d,pc[e[1]],1/n/len(ve[i]))
-                add(d,pc[i],(n-3)/n)
-            vp.append(d)
-        out=[]
-        for f,(q,ids) in enumerate(zip(polys,fidx)):
-            n=len(q);cuv=np.mean([u for _,u in q],0)
-            for i in range(n):
-                a=ids[i];b=ids[(i+1)%n];z=ids[i-1]
-                e1=tuple(sorted((a,b)));e0=tuple(sorted((z,a)))
-                out.append([(vp[a],q[i][1]),(ep[e1],(q[i][1]+q[(i+1)%n][1])/2),(fp[f],cuv),(ep[e0],(q[i][1]+q[i-1][1])/2)])
-        polys=[[({k:w for k,w in c.items() if abs(w)>1e-7},u) for c,u in qq] for qq in out]
+    for _ in range(levels):polys=_cc_step(polys,False)
+    if fine is not None:
+        cen=lambda q:np.mean([sum(w*V[k] for k,w in c.items()) for c,_u in q],0)
+        sel=[q for q in polys if fine(cen(q))];rest=[q for q in polys if not fine(cen(q))]
+        polys=rest+_cc_step(sel,True)
     # final vertices: unique (pos combo, uv)
     vk={};vl=[];tris=[];P=V
     for q in polys:
@@ -463,7 +470,7 @@ pp=shoe['pos']
 yl=pp[:,1]
 col=np.where((yl<-SOLE+.014)[:,None],[[55,55,58]],np.where((yl<-SOLE+.03)[:,None],[[250,250,248]],[[236,236,232]]))
 print('shoe verts',len(pp))
-body=build_cc(body_f,1)
+body=build_cc(body_f,1,fine=lambda p:p[1]>J['joint-neck'][1]+.01)
 
 
 # ---------- ambient occlusion, baked per vertex (rest pose) ----------
@@ -584,10 +591,23 @@ for side in('l','r'):
             v=brow_d(p,e,sx)
             px=np.clip((uv[:,0]*S).astype(int),0,S-1);py=np.clip(((1-uv[:,1])*S).astype(int),0,S-1)
             np.maximum.at(brA,(py,px),v)
-br=np.array(Image.fromarray((brA*255).astype(np.uint8)).filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(1.0)),float)/255
+# upper lash line: a dark band along the upper lid margin
+for side in('l','r'):
+    e=J[f'joint-{side}-eye'];sx=np.sign(e[0])
+    for fi in body_f:
+        fv,ft=faces[fi];P=V[fv]
+        if np.linalg.norm(P.mean(0)-e)>.03:continue
+        for k in range(1,len(fv)-1):
+            ii=[0,k,k+1];A=P[ii];T_=np.array([VT[ft[q]] for q in ii])
+            w=np.stack([1-G[:,0]-G[:,1],G[:,0],G[:,1]],1);p=w@A;uv=w@T_
+            d=p-e;ox=d[:,0]*sx;r=np.sqrt((ox/.0155)**2+((d[:,1]+.0005)/.0085)**2)
+            v=np.clip(1-np.abs(r-1.08)/.12,0,1)*(d[:,1]>-.001)*(d[:,2]>0)*np.clip((ox+.016)/.008,0,1)
+            px=np.clip((uv[:,0]*S).astype(int),0,S-1);py=np.clip(((1-uv[:,1])*S).astype(int),0,S-1)
+            np.maximum.at(brA,(py,px),v*.9)
+br=np.array(Image.fromarray((brA*255).astype(np.uint8)).filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(.6)),float)/255
 hs=np.array(Image.fromarray((rng.random((S,S))*255).astype(np.uint8)).resize((S,S//6)).resize((S,S),Image.BICUBIC),float)/255
 streak=np.array(Image.fromarray((rng.random((S,S))*255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(.6)),float)/255
-bm=np.clip(br*(.6+.6*hs),0,1);tex=tex*(1-bm[...,None]*.9)+bm[...,None]*np.array([30,22,18])*.9
+bm=np.clip(br*(.85+.3*hs),0,1);tex=tex*(1-bm[...,None]*.96)+bm[...,None]*np.array([18,14,12])*.96
 # stubble under the hair shell so the hairline and fade read as real hair
 hm=Image.new('L',(S,S),0);hd=ImageDraw.Draw(hm)
 for fi in hair_f:uvpoly(fi,hd,int(255*hdens(V[faces[fi][0]]).mean()))
@@ -605,6 +625,7 @@ img=Image.fromarray(tex.clip(0,255).astype(np.uint8));
 def uri(im,q=82):
     b=io.BytesIO();im.save(b,'JPEG',quality=q);return 'data:image/jpeg;base64,'+base64.b64encode(b.getvalue()).decode()
 eyeimg=Image.open(MR+'eyes/materials/brown_eye.png').convert('RGB').resize((256,256),Image.LANCZOS)
+_e=np.array(eyeimg,float);_m=(_e[...,0]-_e[...,2])>22;_e[_m]*=np.array([.4,.42,.47]);eyeimg=Image.fromarray(_e.clip(0,255).astype(np.uint8))
 img.save(H+'mh/skin_preview.png')
 if os.environ.get('DUMP'):
     import pickle;pickle.dump({'V':V,'faces':faces,'VT':VT,'fgroup':fgroup,'img':np.array(img),'eyeL':J['joint-l-eye'],'eyeR':J['joint-r-eye']},open(H+'fit/dump.pkl','wb'));print('dumped');sys.exit(0)

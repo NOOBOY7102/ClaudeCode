@@ -14,7 +14,9 @@ def tris():
         if P[:,1].mean()<Y0-.02 or P[:,2].mean()<-.02:continue
         for i in range(1,len(fv)-1):T.append((fv[0],fv[i],fv[i+1]));TT.append((ft[0],ft[i],ft[i+1]));G.append(g)
     return np.array(T),np.array(TT),G
-def render(Vx,T,TT,G):
+def render(Vx,T,TT,G,yaw=0.):
+    if yaw:
+        C=Vx[[a for t in T for a in t]].mean(0);c,s_=np.cos(yaw),np.sin(yaw);Q=Vx-C;Vx=np.stack([c*Q[:,0]+s_*Q[:,2],Q[:,1],-s_*Q[:,0]+c*Q[:,2]],1)+C
     zb=np.full((H,W),-1e9);fid=np.full((H,W),-1);bary=np.zeros((H,W,3))
     P=np.stack([(Vx[:,0]-X0)*SC,(Y1-Vx[:,1])*SC,Vx[:,2]],1)
     for k,(a,b,c) in enumerate(T):
@@ -45,7 +47,7 @@ def render(Vx,T,TT,G):
 if __name__=='__main__':
     import sys
     if len(sys.argv)>1:
-        T,TT,G=tris();img,_,_=render(np.load(sys.argv[1]),T,TT,G);Image.fromarray(img).save(sys.argv[2]);sys.exit()
+        T,TT,G=tris();img,_,_=render(np.load(sys.argv[1]),T,TT,G,float(sys.argv[3]) if len(sys.argv)>3 else 0.);Image.fromarray(img).save(sys.argv[2]);sys.exit()
     T,TT,G=tris();img,fid,bary=render(V,T,TT,G)
     Image.fromarray(img).save('/tmp/claude-0/s/133810009277/scratchpad/fit/model_front.png')
     np.savez('/tmp/claude-0/s/133810009277/scratchpad/fit/model_map.npz',fid=fid,bary=bary,T=T)
