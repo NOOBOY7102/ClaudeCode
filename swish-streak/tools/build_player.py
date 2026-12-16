@@ -68,6 +68,53 @@ def top4(v):
     it=[(b,w/s) for b,w in it]+[(0,0)]*(4-len(it));return it
 def bw(v,names):return sum(vw[v].get(BI[n],0) for n in names)
 
+# ---------- proportion correction (per-bone scale, skinned blend) ----------
+import os
+PR=json.loads(os.environ.get('PROP','{}'))
+ARMLEN=PR.get('upper',.95);FORE=PR.get('fore',.88);HAND=PR.get('hand',.9);FING=PR.get('fing',.86);FTHK=PR.get('fthk',.0022)
+SC={}
+for s_ in 'LR':
+    S_='Left' if s_=='L' else 'Right'
+    SC[S_+'Arm']=(ARMLEN,1.03);SC[S_+'ForeArm']=(FORE,1.06);SC[S_+'Hand']=(HAND,1.04);SC[S_+'FingerBase']=(HAND,1.04)
+    SC[S_+'HandFinger1']=(FING,1.0);SC[s_+'Thumb']=(FING,1.0)
+oldH={b['n']:np.array(b['h']) for b in bones};oldT={b['n']:np.array(b['t']) for b in bones}
+def measure(tag):
+    B={b['n']:b for b in bones}
+    wr=np.array(B['RightHand']['h']);el=np.array(B['RightForeArm']['h']);sh=np.array(B['RightArm']['h'])
+    fv=[v for v in range(13380) if bw(v,['RightHandFinger1','RightFingerBase','RightHand','RThumb'])>.5]
+    tip=max(np.linalg.norm(V[v]-wr) for v in fv)
+    print(tag,'H %.3f upper %.3f fore %.3f hand(wrist-tip) %.3f  shoulder-tip %.3f  ratios fore/upper %.2f hand/H %.3f'%(V[:13380,1].max(),np.linalg.norm(el-sh),np.linalg.norm(wr-el),tip,np.linalg.norm(el-sh)+np.linalg.norm(wr-el)+tip,np.linalg.norm(wr-el)/np.linalg.norm(el-sh),tip/V[:13380,1].max()))
+measure('before')
+if SC:
+    M={}
+    for b in bones:
+        n=b['n'];p_=bones[b['p']]['n'] if b['p']>=0 else None
+        nh=oldH[n] if p_ is None else M[p_](oldH[n])
+        ax=oldT[n]-oldH[n];ax=ax/(np.linalg.norm(ax)+1e-12);sl,sr_=SC.get(n,(1,1))
+        A=sr_*np.eye(3)+(sl-sr_)*np.outer(ax,ax)
+        M[n]=(lambda nh,A,oh:(lambda x:nh+(x-oh)@A.T))(nh,A,oldH[n])
+    NV=np.zeros_like(V)
+    for v in range(len(V)):
+        ws=vw[v];tot=sum(ws.values())
+        if tot<=0:NV[v]=V[v];continue
+        acc=np.zeros(3)
+        for bi_,w in ws.items():acc+=w*M[order[bi_]](V[v])
+        NV[v]=acc/tot
+    # thicker fingers: inflate along the vertex normal where the finger bones dominate
+    Nn=np.zeros_like(V)
+    for fi in range(len(faces)):
+        fv,_=faces[fi]
+        for i in range(1,len(fv)-1):
+            a,b_,c=NV[fv[0]],NV[fv[i]],NV[fv[i+1]];nn=np.cross(b_-a,c-a);Nn[fv[0]]+=nn;Nn[fv[i]]+=nn;Nn[fv[i+1]]+=nn
+    Nn/=np.linalg.norm(Nn,axis=1,keepdims=True)+1e-12
+    for v in range(len(V)):
+        f=bw(v,['LeftHandFinger1','RightHandFinger1','LThumb','RThumb'])
+        if f>0:NV[v]+=Nn[v]*FTHK*min(1,f*1.3)
+    V[:]=NV
+    bones=[{'n':n,'p':BI.get(rig[n]['parent'],-1),'h':jpos(rig[n]['head']).round(5).tolist(),'t':jpos(rig[n]['tail']).round(5).tolist()} for n in order]
+    measure('after ')
+if os.environ.get('MEASURE'):sys.exit()
+
 # ---------- sub-mesh helper ----------
 def build(face_ids,offset=None,uvmode='obj',subdiv=0):
     """unique (v,vt) verts, triangulated; normals from welded positions; optional midpoint subdivision"""
