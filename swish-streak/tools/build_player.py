@@ -149,6 +149,88 @@ def build(face_ids,offset=None,uvmode='obj',subdiv=0):
     src=np.array([max(vv,key=lambda x:x[1])[0][0] for vv in vl]);wts=[[(v,w) for (v,t),w in vv] for vv in vl]
     if offset is not None:pos=pos+nrm*offset(src,pos)[:,None]
     return {'src':src,'pos':pos,'nrm':nrm,'uv':uv,'tri':np.array(tris),'wts':wts}
+
+def build_cc(face_ids,levels=1):
+    """Catmull-Clark subdivision (positions + skin weights as linear combos of base verts), UVs linear."""
+    # polys: list of corners, each corner = (posCombo dict, uv array)
+    polys=[[({v:1.0},VT[t] if t>=0 else np.zeros(2)) for v,t in zip(*faces[fi])] for fi in face_ids]
+    for _ in range(levels):
+        # weld positions by combo key
+        def key(c):return tuple(sorted((k,round(w,9)) for k,w in c.items()))
+        pid={};pc=[]
+        fidx=[]
+        for q in polys:
+            ids=[]
+            for c,_uv in q:
+                k=key(c)
+                if k not in pid:pid[k]=len(pc);pc.append(c)
+                ids.append(pid[k])
+            fidx.append(ids)
+        def add(d,c,w):
+            for k,x in c.items():d[k]=d.get(k,0)+x*w
+        fp=[]
+        for ids in fidx:
+            d={};[add(d,pc[i],1/len(ids)) for i in ids];fp.append(d)
+        edges={}
+        for f,ids in enumerate(fidx):
+            n=len(ids)
+            for i in range(n):
+                e=tuple(sorted((ids[i],ids[(i+1)%n])));edges.setdefault(e,[]).append(f)
+        ep={}
+        vf=[[] for _ in pc];ve=[[] for _ in pc]
+        for e,fs in edges.items():
+            d={}
+            if len(fs)==2:
+                add(d,pc[e[0]],.25);add(d,pc[e[1]],.25);add(d,fp[fs[0]],.25);add(d,fp[fs[1]],.25)
+            else:
+                add(d,pc[e[0]],.5);add(d,pc[e[1]],.5)
+            ep[e]=d;ve[e[0]].append(e);ve[e[1]].append(e)
+        for f,ids in enumerate(fidx):
+            for i in ids:vf[i].append(f)
+        vp=[]
+        for i in range(len(pc)):
+            bnd=[e for e in ve[i] if len(edges[e])<2]
+            d={}
+            if bnd:
+                add(d,pc[i],.75)
+                for e in bnd[:2]:
+                    o=e[1] if e[0]==i else e[0];add(d,pc[o],.125)
+            else:
+                n=len(ve[i])
+                for f in vf[i]:add(d,fp[f],1/n/len(vf[i]))
+                for e in ve[i]:add(d,pc[e[0]],1/n/len(ve[i]));add(d,pc[e[1]],1/n/len(ve[i]))
+                add(d,pc[i],(n-3)/n)
+            vp.append(d)
+        out=[]
+        for f,(q,ids) in enumerate(zip(polys,fidx)):
+            n=len(q);cuv=np.mean([u for _,u in q],0)
+            for i in range(n):
+                a=ids[i];b=ids[(i+1)%n];z=ids[i-1]
+                e1=tuple(sorted((a,b)));e0=tuple(sorted((z,a)))
+                out.append([(vp[a],q[i][1]),(ep[e1],(q[i][1]+q[(i+1)%n][1])/2),(fp[f],cuv),(ep[e0],(q[i][1]+q[i-1][1])/2)])
+        polys=[[({k:w for k,w in c.items() if abs(w)>1e-7},u) for c,u in qq] for qq in out]
+    # final vertices: unique (pos combo, uv)
+    vk={};vl=[];tris=[];P=V
+    for q in polys:
+        ids=[]
+        for c,u in q:
+            k=(tuple(sorted((k_,round(w,8)) for k_,w in c.items())),round(float(u[0]),6),round(float(u[1]),6))
+            if k not in vk:vk[k]=len(vl);vl.append((c,u))
+            ids.append(vk[k])
+        tris.append((ids[0],ids[1],ids[2]));tris.append((ids[0],ids[2],ids[3]))
+    pos=np.array([sum(w*P[v] for v,w in c.items()) for c,u in vl]);uv=np.array([u for c,u in vl])
+    # normals welded by position
+    wk={};wid=np.zeros(len(vl),int)
+    for i,p_ in enumerate(pos):
+        k=tuple(np.round(p_,6));wid[i]=wk.setdefault(k,len(wk))
+    N=np.zeros((len(wk),3))
+    for a,b,c in tris:
+        nn=np.cross(pos[b]-pos[a],pos[c]-pos[a]);N[wid[a]]+=nn;N[wid[b]]+=nn;N[wid[c]]+=nn
+    N/=np.linalg.norm(N,axis=1,keepdims=True)+1e-12
+    nrm=N[wid]
+    src=np.array([max(c.items(),key=lambda x:x[1])[0] for c,u in vl]);wts=[[(v,w) for v,w in c.items() if w>0] for c,u in vl]
+    print('cc verts',len(vl),'tris',len(tris))
+    return {'src':src,'pos':pos,'nrm':nrm,'uv':uv,'tri':np.array(tris),'wts':wts}
 def pack(m,color=None):
     sk=np.zeros((len(m['src']),4),np.uint8);sw=np.zeros((len(m['src']),4),np.uint8)
     for i,v in enumerate(m['src']):
@@ -162,7 +244,7 @@ def pack(m,color=None):
         sk[i]=[x[0] for x in t];sw[i]=q
     b64=lambda a:base64.b64encode(a.tobytes()).decode()
     out={'pos':b64(m['pos'].astype(np.float32)),'nrm':b64(np.clip(np.round(m['nrm']*127),-127,127).astype(np.int8)),
-         'uv':b64(np.clip(np.round(m['uv']*65535),0,65535).astype(np.uint16)),'idx':b64(m['tri'].astype(np.uint16).ravel()),'sk':b64(sk),'sw':b64(sw),'n':len(m['src'])}
+         'uv':b64(np.clip(np.round(m['uv']*65535),0,65535).astype(np.uint16)),'idx':b64(m['tri'].astype(np.uint32 if len(m['src'])>65535 else np.uint16).ravel()),'i32':int(len(m['src'])>65535),'sk':b64(sk),'sw':b64(sw),'n':len(m['src'])}
     if color is not None:out['col']=b64(color.astype(np.uint8));out['cn']=int(color.shape[1])
     return out
 
@@ -259,7 +341,7 @@ pp=shoe['pos']
 yl=pp[:,1]
 col=np.where((yl<-SOLE+.014)[:,None],[[55,55,58]],np.where((yl<-SOLE+.03)[:,None],[[250,250,248]],[[236,236,232]]))
 print('shoe verts',len(pp))
-body=build(body_f)
+body=build_cc(body_f,1)
 
 # ---------- eyes (MakeHuman low-poly eye proxy, fitted with its mhclo) ----------
 def mhclo(path):
