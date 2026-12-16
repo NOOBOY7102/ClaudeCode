@@ -315,79 +315,87 @@ sho=drape(build(shorts_f,lambda s,p:.016+.042*np.clip((pelY-.03-p[:,1])/(pelY-he
 # keep the jersey hem over the shorts: tuck nothing, just let it hang; shorts waistband sits above
 # short hair: a thin shell over the scalp of the body mesh (the helper hair is long hair)
 eY=J['joint-l-eye'][1];eZ=J['joint-l-eye'][2];hc=J['joint-head']
+HZC=eZ-.085
+_TH=np.array([0,.55,.95,1.05,1.18,1.35,1.75,2.3,np.pi])
+_YH=np.array([.054,.064,.024,-.022,-.018,.036,.032,-.03,-.072])
+def hdens(P):
+    """smooth analytic hairline: density 0..1 for points on the head"""
+    P=np.atleast_2d(P);th=np.abs(np.arctan2(P[:,0],P[:,2]-HZC))
+    yh=eY+np.interp(th,_TH,_YH)
+    t=np.clip((P[:,1]-yh+.004)/.014,0,1);return t*t*(3-2*t)
 def scalp(fi):
-    P=V[faces[fi][0]];c=P.mean(0)
-    if c[1]<eY-.075:return False
-    if abs(c[0])>.068 and c[1]<eY+.035 and c[2]>eZ-.115:return False   # ears and sideburn line
-    front=c[2]>eZ-.045
-    if front:return c[1]>eY+.052-.012*(abs(c[0])/.06)**2
-    return c[1]>eY-.005 or c[2]<eZ-.1
-hair_f=[f for f in body_f if V[faces[f][0]][:,1].min()>1.5 and scalp(f)]
+    P=V[faces[fi][0]]
+    return P[:,1].min()>eY-.13 and hdens(P).max()>.01
+hair_f=[f for f in body_f if V[faces[f][0]][:,1].min()>1.4 and scalp(f)]
 hair=build(hair_f,lambda s,p:np.full(len(p),.0028),subdiv=1)
 
 # ---------- hair: strand cards grown over the scalp (medium layered cut, fringe to the brows) ----------
-def make_hair_cards(N=2600,seed=3):
+def make_hair_cards(N=1900,seed=3):
+    """short side-parted cut: strand bundles combed from a part line, hugging the skull, fringe swept across"""
     import trimesh
     R=np.random.default_rng(seed)
     headF=[f for f in body_f if V[faces[f][0]][:,1].min()>eY-.16]
-    tris=[];
+    tris=[]
     for f in headF:
         fv=faces[f][0]
         for i in range(1,len(fv)-1):tris.append((fv[0],fv[i],fv[i+1]))
     head=trimesh.Trimesh(V,np.array(tris),process=False)
-    sc=[];
+    sc=[]
     for f in hair_f:
         fv=faces[f][0]
         for i in range(1,len(fv)-1):sc.append((fv[0],fv[i],fv[i+1]))
     scalpM=trimesh.Trimesh(V,np.array(sc),process=False)
-    roots,fi=trimesh.sample.sample_surface_even(scalpM,N*2,radius=None,seed=seed)
-    roots=roots[:N];fi=fi[:N];rn=scalpM.face_normals[fi]
-    hc=J['joint-head'].copy();crown=np.array([0,eY+.115,eZ-.075])   # whorl at the back of the crown
-    part=np.array([.025,eY+.12,eZ-.0])                               # side part line (player's left)
+    roots,fi=trimesh.sample.sample_surface_even(scalpM,N*4,seed=seed);ok=(hdens(roots)>.85)&(roots[:,1]>eY-.04);roots=roots[ok][:N];fi=fi[ok][:N];rn=scalpM.face_normals[fi];N=len(roots)
     PQ=trimesh.proximity.ProximityQuery(head)
+    partX=.032                     # part on the player's left
+    crown=np.array([0,eY+.11,eZ-.09])
     pos=[];uv=[];tri=[];nrm=[];base=0
+    cols=[]
     for k in range(N):
         p=roots[k].copy();n=rn[k]
-        front=p[2]>eZ-.05;top=p[1]>eY+.085
-        # combing direction: away from the crown, fringe falls forward-down, sides down over the ears
-        d=p-crown;d[1]*=.35
+        front=p[2]>eZ-.045 and p[1]>eY+.03;top=p[1]>eY+.075;back=p[2]<eZ-.075
+        sideburn=abs(p[0])>.055 and p[1]<eY+.035 and not back
+        upv=np.array([0,1.,0]);upt=upv-n*np.dot(upv,n);upt/=np.linalg.norm(upt)+1e-9
+        sx=1. if p[0]>partX else -1.
         if front:
-            sx=np.sign(p[0]-part[0]) or 1.;d=np.array([sx*(.6+8*abs(p[0]-part[0])),-.3,.8])
+            # fringe lifted off the forehead and swept to the side (away from the part)
+            d=upt*1.0+np.array([sx*.9 if sx>0 else -.5,0,-.2])
+        elif top:
+            d=np.array([sx*.9,0,-.6])+upt*.2
+        else:
+            d=p-crown;d[1]=-abs(d[1])-.05
         d=d-n*np.dot(d,n);d/=np.linalg.norm(d)+1e-9
-        side_=(abs(p[0])>.055 and not top) or (p[2]<eZ-.06 and p[1]<eY+.075)
-        L=(.08 if top else (.045 if side_ else .06))*(0.75+0.5*R.random())
-        if front:L=.07*(0.7+0.5*R.random())
-        if p[2]<eZ-.11 and p[1]<eY+.03:L*=.6     # tidy nape
-        lay=(.003+.006*R.random()) if side_ else (.004+.013*R.random()**.7)
-        segs=8;pts=[p+n*.0015];dirv=d.copy()
+        if front:L=.05*(0.8+0.4*R.random())
+        elif top:L=.05*(0.8+0.4*R.random())
+        elif sideburn:L=.012
+        elif back:L=.022*(0.8+0.4*R.random())
+        else:L=.02*(0.8+0.4*R.random())
+        lay=(.003+.009*R.random()) if (top or front) else (.0012+.0015*R.random())
+        segs=6;pts=[p+n*.001];dirv=d.copy()
         for i in range(segs):
             t=(i+1)/segs
-            g=np.array([0,-1.,0])*(.15+1.3*t*t)
-            dirv=dirv+g*.35;dirv/=np.linalg.norm(dirv)
+            dirv=dirv+np.array([0,-1.,0])*(.03+.35*t*t)*.3;dirv/=np.linalg.norm(dirv)
             q=pts[-1]+dirv*L/segs
-            # keep outside the head by the layer thickness
-            cp,dist,tid=PQ.on_surface([q]);cp=cp[0];nn=head.face_normals[tid[0]]
-            sd=np.dot(q-cp,nn)
-            want=lay*(0.4+0.6*min(1,t*2.5))
-            if sd<want:q=q+nn*(want-sd)
-            # fringe stops at the brow line
-            if front and q[1]<eY+.022:q[1]=eY+.022+(q[1]-(eY+.022))*.15
+            cp,_,tid=PQ.on_surface([q]);cp=cp[0];nn=head.face_normals[tid[0]]
+            sd=np.dot(q-cp,nn);want=lay*(.5+.5*min(1,t*3))
+            q=q+nn*(want-sd)          # hug the skull at the layer height (no flaring)
+            if q[1]<eY+.045 and q[2]>eZ-.04:q[1]=max(q[1],eY+.045)
             pts.append(q)
         pts=np.array(pts)
-        w0=.007+.004*R.random()
+        w0=.009+.006*R.random();br_=.88+.2*R.random()
         for i,q in enumerate(pts):
             t=i/segs;tg=pts[min(i+1,segs)]-pts[max(i-1,0)];tg/=np.linalg.norm(tg)+1e-9
             cp,_,tid=PQ.on_surface([q]);nn=head.face_normals[tid[0]]
             side=np.cross(tg,nn);side/=np.linalg.norm(side)+1e-9
-            w=w0*(1-.85*t)
+            w=w0*(1-.6*t)
             for sgn in(-1,1):
-                pos.append(q+side*w*sgn);uv.append([(sgn+1)/2*.25+(k%4)*.25,t]);nrm.append(nn*.8+side*sgn*.2)
+                pos.append(q+side*w*sgn);uv.append([(sgn+1)/2*.25+(k%4)*.25,t]);nrm.append(nn);cols.append(br_*(.75+.25*t))
         for i in range(segs):
             a=base+2*i;tri+=[(a,a+1,a+2),(a+1,a+3,a+2)]
         base+=2*(segs+1)
     nrm=np.array(nrm);nrm/=np.linalg.norm(nrm,axis=1,keepdims=True)
     print('hair cards',N,'tris',len(tri))
-    return {'src':np.zeros(len(pos),int),'pos':np.array(pos),'nrm':nrm,'uv':np.array(uv),'tri':np.array(tri)}
+    return {'src':np.zeros(len(pos),int),'pos':np.array(pos),'nrm':nrm,'uv':np.array(uv),'tri':np.array(tri),'col':np.array(cols)}
 hairc=make_hair_cards() if STYLE=='jp' else None
 # shoes: the foot below the ankle, inflated, with a flat sole
 foot_f=[f for f in body_f if V[faces[f][0]][:,1].max()<ankY+.045]
@@ -510,8 +518,8 @@ cen=np.where((pos[:,0]>0)[:,None],pos[pos[:,0]>0].mean(0),pos[pos[:,0]<=0].mean(
 eyes={'src':np.full(len(pos),int(grp('helper-l-eye')[0])),'pos':pos,'nrm':nrm,'uv':np.array(uv),'tri':np.array(tri)}
 # eye vertices follow the head only
 headI=BI['Head']
-def pack_rigid(m,bone):
-    o=pack(m);del o['sk'];del o['sw'];o['rigid']=int(bone);return o
+def pack_rigid(m,bone,color=None):
+    o=pack(m,color);del o['sk'];del o['sw'];o['rigid']=int(bone);return o
 
 # ---------- skin texture, painted in UV space ----------
 S=1024
@@ -539,8 +547,8 @@ streak=np.array(Image.fromarray((rng.random((S,S))*255).astype(np.uint8)).filter
 bm=br*(.55+.45*streak);tex=tex*(1-bm[...,None]*.85)+bm[...,None]*np.array([28,20,16])*.85
 # stubble under the hair shell so the hairline and fade read as real hair
 hm=Image.new('L',(S,S),0);hd=ImageDraw.Draw(hm)
-for fi in hair_f:uvpoly(fi,hd,255)
-hm=np.array(hm.filter(ImageFilter.GaussianBlur(3)),float)/255*(.75+.25*streak)
+for fi in hair_f:uvpoly(fi,hd,int(255*hdens(V[faces[fi][0]]).mean()))
+hm=np.array(hm.filter(ImageFilter.GaussianBlur(2.5)),float)/255*(.75+.25*streak)
 tex=tex*(1-hm[...,None]*.7)+hm[...,None]*np.array([24,18,15])*.7
 # socks: lower leg band painted white over the skin
 sk=Image.new('L',(S,S),0);sd=ImageDraw.Draw(sk)
@@ -560,24 +568,11 @@ fab=np.array(Image.fromarray((rng.random((256,256))*255).astype(np.uint8)).filte
 yy,xx=np.mgrid[0:256,0:256];fab=200+((fab-128)*.25)-18*((np.sin(xx*1.6)*np.sin(yy*1.6))>.4)
 fabimg=Image.fromarray(fab.clip(0,255).astype(np.uint8)).convert('RGB')
 
-# hair density: soft hairline (boundary -> 0, smoothed), short fade on the sides and back
-hp_=hair['pos'];tri_=hair['tri'];from collections import Counter
-ec=Counter(tuple(sorted((int(a),int(b)))) for t in tri_ for a,b in ((t[0],t[1]),(t[1],t[2]),(t[2],t[0])))
-# weld by position for boundary detection
-wk={};wid=np.array([wk.setdefault(tuple(np.round(q,5)),len(wk)) for q in hp_])
-ecw=Counter(tuple(sorted((wid[a],wid[b]))) for t in tri_ for a,b in ((t[0],t[1]),(t[1],t[2]),(t[2],t[0])) if wid[a]!=wid[b])
-bnd=set(v for e,c in ecw.items() if c==1 for v in e)
-dens=np.array([0. if wid[i] in bnd else 1. for i in range(len(hp_))])
-nb=[set() for _ in range(len(wk))]
-for e in ecw:nb[e[0]].add(e[1]);nb[e[1]].add(e[0])
-dw=np.array([0. if i in bnd else 1. for i in range(len(wk))])
-for _ in range(3):dw=np.array([(.4*dw[i]+.6*np.mean([dw[j] for j in nb[i]])) if nb[i] and i not in bnd else dw[i] for i in range(len(wk))])
-dens=dw[wid]
-side=np.clip((hp_[:,1]-(eY+.005))/.06,0,1)
-dens*=np.where(np.abs(hp_[:,0])>.045,.35+.65*side,1)*np.where(hp_[:,2]<eZ-.11,.35+.65*side,1)
+# hair shell alpha: the analytic hairline density
+dens=hdens(hair['pos'])
 hcol=np.concatenate([aocol(AO['hair']),np.round(255*np.clip(dens,0,1)).astype(np.uint8)[:,None]],1)
 scol=(col*AO['shoe'][:,None]**1.2).round().astype(np.uint8)
-out={'bones':bones,'meshes':{'body':pack(body,aocol(AO['body'])),'jersey':pack(jer,aocol(AO['jer'])),'shorts':pack(sho,aocol(AO['sho'])),'hair':pack(hair,hcol),'shoes':pack(shoe,scol),'eyes':pack_rigid(eyes,headI),**({'hairc':pack_rigid(hairc,headI)} if hairc is not None else {})},
+out={'bones':bones,'meshes':{'body':pack(body,aocol(AO['body'])),'jersey':pack(jer,aocol(AO['jer'])),'shorts':pack(sho,aocol(AO['sho'])),'hair':pack(hair,hcol),'shoes':pack(shoe,scol),'eyes':pack_rigid(eyes,headI),**({'hairc':pack_rigid(hairc,headI,aocol(np.clip(hairc['col'],0,1)))} if hairc is not None else {})},
      'tex':{'skin':uri(img,80),'eye':uri(eyeimg,80),'fab':uri(fabimg,70)},
      'info':{'chestY':float(chestY),'eY':float(eY),'shX':float(shX),'shY':float(shY),'neckY':float(neckY),'pelY':float(pelY),'ankY':float(ankY),'sole':SOLE}}
 s=json.dumps(out,separators=(',',':'))
